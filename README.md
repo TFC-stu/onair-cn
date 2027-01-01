@@ -10,17 +10,33 @@
 
 [OnAir SDR](https://on-air.dev) 是一款免费开源的 SDR(软件定义无线电)接收软件,支持 410 多种信号模式 —— 电视、广播、飞机、船舶、卫星、业余无线电、物联网等等。
 
-**上游版本的界面已经是中文**(462 条字符串),但**模式菜单是英文的** —— 因为 `res/values-zh/modes.xml` 这个翻译文件缺失,496 个模式名和 36 个分组名只能显示英文。
-
-本项目**补上了这张翻译表**,让模式菜单也变成中文。
+**上游的中文已经做得不错**,但**模式菜单是英文的**。本项目补上缺失的那一层。
 
 ---
 
-## 改了什么
+## 上游的三层 i18n 架构
+
+OnAir 的中文化分三层,**各走各的机制**:
+
+| 层 | 机制 | 上游状态 | 本项目 |
+|---|---|---|---|
+| **Android 界面标签** | `android/.../res/values-zh/strings.xml` | ✅ 已有 462 条 | — |
+| **C++ 侧字符串** | `app/i18n/zh.txt` + `tr()` / `trw()` | ✅ 已有 **16,804 条**(机器翻译) | — |
+| **模式名** | `android/.../res/values-zh/modes.xml` | ❌ **缺失** | ★ **本项目补上** |
+
+**模式名不走 `tr()`** —— 它们由 `tools/gen_modes.py` 从桌面端 `mode_table.cpp` 生成到 `res/values/modes.xml` 资源里,是独立的一条路。所以上游那 16,804 条 C++ 翻译覆盖不到它们。
+
+> `app/i18n/README.md`: *"Interface translations (`<code>.txt` catalogs compiled in as text) and i18n.cpp, which parses them."*
+>
+> `zh.txt` 头部: *"Machine translation; the list of texts still to be reviewed is in `unreviewed/zh.txt`."*
+
+---
+
+## 本项目改了什么
 
 | 文件 | 改动 |
 |---|---|
-| `android/app/src/main/res/values-zh/modes.xml` | **新增**(29 KB):496 个模式名 + 36 个分组名的中文翻译 |
+| `android/app/src/main/res/values-zh/modes.xml` | **新增**(29 KB):496 个模式名 + 36 个分组名的简体中文翻译 |
 
 **就这一个文件。** 其余代码零改动。
 
@@ -29,10 +45,10 @@
 按"专业术语保留英文 + 中文括注"的风格:
 
 ```
-Analog TV（模拟电视）          ADS-B（广播式自动相关监视）
-DTMB（中国地面数字电视）        FT8（业余数字模式）
-DJI drones（大疆无人机）        CW（等幅电报/摩尔斯）
-AM stereo (C-QUAM)（调幅立体声）  STL link (studio-to-transmitter)（演播室到发射链路）
+Analog TV（模拟电视）            ADS-B（广播式自动相关监视）
+DTMB（中国地面数字电视）          FT8（业余数字模式）
+DJI drones（大疆无人机）          CW（等幅电报/摩尔斯）
+AM stereo (C-QUAM)（调幅立体声）   STL link (studio-to-transmitter)（演播室到发射链路）
 ```
 
 - **协议/制式名**保留英文 + 括注中文
@@ -43,11 +59,16 @@ AM stereo (C-QUAM)（调幅立体声）  STL link (studio-to-transmitter)（演�
 
 ## 直接安装(不想编译)
 
-从 [Releases](../../releases) 下载 `OnAir-SDR-CN-<版本>.apk`,装到 Android 手机即可。
+从 [Releases](../../releases) 下载 `OnAir-SDR-CN-v1.0.0-cn.apk`,装到 Android 手机即可。
 
-- 包名:`io.github.adswill.onair.debug`(debug 签名)
-- 要求:Android 9+ (API 28),arm64
-- ⚠️ 与官方版签名不同,**不能覆盖安装**,需先卸载官方版(或共存)
+| | |
+|---|---|
+| 包名 | `io.github.adswill.onair.debug` |
+| 要求 | Android 9+ (API 28), arm64 |
+| 大小 | ~52 MB |
+| 签名 | debug 签名 |
+
+⚠️ 与官方版签名不同,**不能覆盖安装**。请先卸载官方版,或与之共存(两个独立应用)。
 
 ---
 
@@ -64,7 +85,8 @@ cd onair-cn/android
 
 # 3. 复用 libonair.so(从官方 APK 提取,省掉 Rust 全家桶构建)
 #    放到 android/app/src/main/jniLibs/arm64-v8a/
-#    本仓库的 Releases 里附带
+#    Gradle 只打包不编译它,见 android/app/build.gradle.kts:
+#    "libonair.so is built by tools/build_native.sh ... Gradle only packages it."
 
 # 4. 构建
 gradle assembleDebug
@@ -74,22 +96,30 @@ gradle assembleDebug
 
 > **为什么要复用 `libonair.so`?**
 > 上游的 `libonair.so`(44 MB)是 C++/Rust 解码核心,由 `tools/build_native.sh` 构建,
-> 需要 Rust + 27 个 crate + NDK。本项目的改动**只在 Android 资源层**,
-> 不涉及 native 代码,所以直接复用官方产物即可。Gradle 也只打包不编译它。
+> 需要 Rust + 27 个 crate + NDK。本项目的改动**只在 Android 资源层**,不涉及 native 代码。
+>
+> 若想连 C++ 侧的 `app/i18n/zh.txt` 一起重新生成,则需完整构建 `libonair.so`。
 
 ---
 
 ## 项目结构
 
 ```
-android/
-  app/src/main/res/
-    values/strings.xml        上游自带的中文界面翻译(462 条)
-    values-zh/modes.xml       ★ 本项目新增:模式名中文翻译
-    values/modes.xml          上游:模式名英文(由 tools/gen_modes.py 生成)
-  tools/
-    gen_modes.py              上游:从 mode_table.cpp 生成模式表
-    build_native.sh           上游:构建 libonair.so
+android/app/src/main/res/
+  values/strings.xml        上游:界面标签英文
+  values-zh/strings.xml     上游:界面标签中文(462 条)
+  values/modes.xml          上游:模式名英文(由 tools/gen_modes.py 生成)
+  values-zh/modes.xml       ★ 本项目:模式名中文(496 + 36 条)
+
+app/i18n/                   上游:C++ 侧翻译系统
+  i18n.cpp / i18n.h         tr() / trw() 实现
+  zh.txt                    上游:中文 16,804 条(机器翻译,部分待校)
+  de.txt / fr.txt / ...     其它语言
+  unreviewed/               未审校的翻译
+
+tools/
+  gen_modes.py              上游:从 mode_table.cpp 生成模式表
+  build_native.sh           上游:构建 libonair.so
 ```
 
 ---
