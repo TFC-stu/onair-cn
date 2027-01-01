@@ -1,0 +1,8 @@
+﻿# Build outputs
+android/app/build/
+android/.gradle/
+android/app/src/main/jniLibs/
+*.apk
+*.aab
+local.properties
+.idea/

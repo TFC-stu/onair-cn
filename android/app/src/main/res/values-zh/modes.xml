@@ -1,0 +1,555 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OnAir SDR 中文模式表  —— SDR-L10N 项目
+  对应 res/values/modes.xml（由 tools/gen_modes.py 生成）
+
+  ★ 翻译规范（与《SDR软件双语对照手册》一致）:
+    · 协议/制式名保留英文 + 括注中文,例:ADS-B（广播式自动相关监视）
+    · 通用描述译为中文,例:Analog TV -> Analog TV（模拟电视）
+    · 空槽位必须保留 —— 它们是已删除模式的占位,index 不能错位
+  ★ 未翻译的条目由 Android 自动回退到 values/modes.xml（英文）,不会出错
+  ★ mode_blurbs（496 条长句）本次未翻,显示英文,后续补
+  ★ mode_keys 是键值,不译,故不在此文件中出现
+-->
+<resources>
+    <!-- ==================== mode_groups 模式分组 (36) ==================== -->
+    <string-array name="mode_groups">
+        <item>TV（电视）</item>
+        <item>BROADCAST RADIO（广播）</item>
+        <item>AIRCRAFT DATALINKS（航空数据链）</item>
+        <item>NAVAIDS &amp; RADAR（导航台与雷达）</item>
+        <item>RADAR（雷达）</item>
+        <item>DRONES &amp; LIGHT AVIATION（无人机与轻型飞行器）</item>
+        <item>MARITIME（海事）</item>
+        <item>NAVIGATION（导航）</item>
+        <item>MOBILE &amp; DATA SATELLITES（移动与数据卫星）</item>
+        <item>CUBESATS &amp; SMALL SATS（立方星与小卫星）</item>
+        <item>RESCUE &amp; TRACKING（救援与跟踪）</item>
+        <item>WEATHER SATS - LOW RATE（气象卫星-低速率）</item>
+        <item>WEATHER SATS - HIGH RATE（气象卫星-高速率）</item>
+        <item>WEATHER &amp; SONDES（气象与探空仪）</item>
+        <item>SCIENCE &amp; SENSING（科学与传感）</item>
+        <item>TWO-WAY RADIO（双向无线电）</item>
+        <item>CELLULAR &amp; RAIL（蜂窝与铁路）</item>
+        <item>PAGERS（寻呼）</item>
+        <item>SMART DEVICES &amp; RFID（智能设备与射频识别）</item>
+        <item>MESH &amp; LORA（网状网络与 LoRa）</item>
+        <item>RADIO CONTROL &amp; DRONES（遥控与无人机）</item>
+        <item>WIRELESS NETWORKS（无线网络）</item>
+        <item>VEHICLES &amp; ROADS（车辆与道路）</item>
+        <item>AMATEUR - WEAK SIGNAL（业余-弱信号）</item>
+        <item>AMATEUR - TEXT MODES（业余-文本模式）</item>
+        <item>AMATEUR - IMAGES &amp; DATA（业余-图像与数据）</item>
+        <item>AMATEUR - VOICE &amp; PACKET（业余-语音与分组）</item>
+        <item>HF DATA（短波数据）</item>
+        <item>HF TELEGRAPH &amp; FSK（短波电报与 FSK）</item>
+        <item>HF MONITORING（短波监测）</item>
+        <item>RECEIVERS &amp; ANALYSERS（接收机与分析仪）</item>
+        <item>METERS（测量仪）</item>
+        <item>INTERFERENCE HUNTING（干扰搜寻）</item>
+        <item>PLUGINS（插件）</item>
+        <item>Kris custom modes（Kris 自定义模式）</item>
+        <item>CUSTOM MODES（自定义模式）</item>
+    </string-array>
+
+    <!-- ==================== mode_names 模式名 (496) ==================== -->
+    <!-- 索引与 values/modes.xml 严格对齐;空槽位必须保留 -->
+    <string-array name="mode_names">
+        <item>DVB（地面数字电视）</item>
+        <item>ATSC（美制数字电视）</item>
+        <item>ATSC 3.0（下一代电视）</item>
+        <item>ISDB-T（日巴制数字电视）</item>
+        <item>DVB-S/S2（卫星数字电视）</item>
+        <item>DTMB（中国地面数字电视）</item>
+        <item>DVB-C（有线数字电视）</item>
+        <item>Analog TV（模拟电视）</item>
+        <item>MAC（时分复用电视）</item>
+        <item>DAB / DAB+（数字音频广播）</item>
+        <item>FM（调频）</item>
+        <item>DRM（数字调幅）</item>
+        <item>HD Radio（高清广播）</item>
+        <item>CDR（中国数字广播）</item>
+        <item>ADS-B（广播式自动相关监视）</item>
+        <item>Mode S uplink（S 模式上行）</item>
+        <item>ACARS（航空通信寻址报告）</item>
+        <item>VDL2（甚高频数据链 2）</item>
+        <item>HFDL（高频数据链）</item>
+        <item>Airband（航空频段）</item>
+        <item>VOR（全向信标）</item>
+        <item>ILS（仪表着陆系统）</item>
+        <item>NDB（无方向信标）</item>
+        <item>Drone Remote ID（无人机远程身份）</item>
+        <item>AIS（船舶自动识别）</item>
+        <item>VDES（甚高频数据交换）</item>
+        <item>NAVTEX（航警电传）</item>
+        <item>DSC（数字选择性呼叫）</item>
+        <item>Weather fax（气象传真）</item>
+        <item>GNSS（全球导航卫星）</item>
+        <item>Inmarsat-C（海事卫星 C）</item>
+        <item>Inmarsat Aero（海事卫星航空）</item>
+        <item>Iridium（铱星）</item>
+        <item>Meteor-M LRPT（流星气象卫星）</item>
+        <item>GOES HRIT（静止气象卫星高分辨）</item>
+        <item>Elektro-L（电子-L 气象卫星）</item>
+        <item>HRPT / AHRPT（高分辨率图传）</item>
+        <item>Orbcomm（轨道通信卫星）</item>
+        <item>QO-100（业余卫星）</item>
+        <item>FLARM（轻型飞行器防撞）</item>
+        <item>DJI drones（大疆无人机）</item>
+        <item>CubeSat telemetry（立方星遥测）</item>
+        <item>Globalstar（全球星）</item>
+        <item>DMR（数字移动无线电）</item>
+        <item>NXDN（数字无线电）</item>
+        <item>P25（公共安全数字）</item>
+        <item>dPMR / PMR446（数字专用移动）</item>
+        <item>TETRA（陆地集群无线电）</item>
+        <item>TETRAPOL（集群无线电）</item>
+        <item>Cell towers（蜂窝基站）</item>
+        <item>5G NR cells（5G 小区）</item>
+        <item>NB-IoT cells（窄带物联网小区）</item>
+        <item>GSM-R（铁路 GSM）</item>
+        <item>LBJ（列车防护报警）</item>
+        <item>POCSAG（寻呼）</item>
+        <item>FLEX（寻呼）</item>
+        <item>ISM sensors（工业科研医疗传感器）</item>
+        <item>LoRaWAN（远距离广域网）</item>
+        <item>Meshtastic（网格通信）</item>
+        <item>MeshCore（网格核心）</item>
+        <item>Bluetooth LE（低功耗蓝牙）</item>
+        <item>Zigbee / 802.15.4（紫蜂协议）</item>
+        <item>Wi-Fi HaLow (802.11ah)（远距离无线）</item>
+        <item>Datawell Buoy HF Link（波浪浮标高频链路）</item>
+        <item>CODAR / HF ocean radar（高频海洋雷达）</item>
+        <item>Multitone Paging（多音寻呼）</item>
+        <item>NOAA Weather Radio SAME（气象广播预警）</item>
+        <item>ANT+ sensors（ANT+ 传感器）</item>
+        <item>DECT cordless phones（数字无绳电话）</item>
+        <item>LoRa (raw)（LoRa 裸数据）</item>
+        <item>Wi-Fi networks（无线局域网）</item>
+        <item>Radiosonde（气象探空仪）</item>
+        <item>Time signals（授时信号）</item>
+        <item>Ionospheric sounders（电离层探测）</item>
+        <item>Radio astronomy（射电天文）</item>
+        <item>FT8（业余数字模式）</item>
+        <item>FT4（业余数字模式）</item>
+        <item>FT2（业余数字模式）</item>
+        <item>WSPR（弱信号传播）</item>
+        <item>JT65（业余数字模式）</item>
+        <item>JT9（业余数字模式）</item>
+        <item>Q65（业余数字模式）</item>
+        <item>FST4（业余数字模式）</item>
+        <item>MSK144（业余数字模式）</item>
+        <item>PSK31（相移键控）</item>
+        <item>JS8Call（业余数字通联）</item>
+        <item>RTTY（无线电传）</item>
+        <item>CW（等幅电报/摩尔斯）</item>
+        <item>SSTV（慢扫描电视）</item>
+        <item>HamDRM（业余数字调幅）</item>
+        <item>Olivia（业余数字模式）</item>
+        <item>Contestia（业余数字模式）</item>
+        <item>MFSK（多频移键控）</item>
+        <item>THOR（业余数字模式）</item>
+        <item>DominoEX（业余数字模式）</item>
+        <item>Hellschreiber（地狱式传真）</item>
+        <item>FreeDV（自由数字语音）</item>
+        <item>M17（业余数字语音）</item>
+        <item>D-STAR（业余数字语音）</item>
+        <item>APRS (AFSK)（业余位置报告）</item>
+        <item>LoRa APRS（LoRa 位置报告）</item>
+        <item>MeshCom（网格通信）</item>
+        <item>HF ALE（高频自动链路建立）</item>
+        <item>HF beacons（短波信标）</item>
+        <item>Signal workbench（信号工作台）</item>
+        <item>General receiver（通用接收机）</item>
+        <item>Spectrum explorer（频谱浏览）</item>
+        <item>Spectrum analyser（频谱分析仪）</item>
+        <item>TV (auto)（电视,自动识别）</item>
+        <item>Internet TV (IPTV)（网络电视）</item>
+        <item>TV sat beacon decoder（电视卫星信标解码）</item>
+        <item>ISDB-S (BS)（日本卫星电视）</item>
+        <item>FPV video (analog)（模拟图传视频）</item>
+        <item>AM broadcast（调幅广播）</item>
+        <item>AM stereo (C-QUAM)（调幅立体声）</item>
+        <item>Mode A/C（应答机 A/C）</item>
+        <item>VDL4（甚高频数据链 4）</item>
+        <item>Marine VHF（海事甚高频）</item>
+        <item>SELCAL (aircraft tone call)（选择性呼叫）</item>
+        <item>ATIS (inland waterways)（内河通航信息）</item>
+        <item>DGPS beacon（差分卫星信标）</item>
+        <item>GK-2A LRIT（韩国气象卫星低速图传）</item>
+        <item>GK-2A HRIT（韩国气象卫星高速图传）</item>
+        <item>FY-3 LRIT（风云三号低速图传）</item>
+        <item>FY-4A HRIT-II/III（风云四号高速图传）</item>
+        <item>FY-2 S-VISSR（风云二号扫描辐射）</item>
+        <item>COSPAS-SARSAT 406 MHz（国际搜救）</item>
+        <item>Argos（阿尔戈斯定位）</item>
+        <item>UAT（通用接入收发机）</item>
+        <item>FY-3 AHRPT（风云三号高速图传）</item>
+        <item>FY-3 MPT（风云三号中分辨率）</item>
+        <item>PACTOR-II（业余数据模式）</item>
+        <item>PACTOR-III（业余数据模式）</item>
+        <item>PACTOR-IV（业余数据模式）</item>
+        <item>Digital voice (auto)（数字语音,自动）</item>
+        <item>P25 Phase 2（公共安全数字二期）</item>
+        <item>Tone decoders (CTCSS, DCS, DTMF, selcall)（音调解码）</item>
+        <item>MPT1327 trunking（集群通信）</item>
+        <item>LTR trunking（中继集群）</item>
+        <item>EDACS trunking（增强数字接入）</item>
+        <item>Sub-GHz sensors（亚吉赫传感器）</item>
+        <item>Sferics (lightning)（天电/雷电）</item>
+        <item>BLE tracker detector（蓝牙追踪器探测）</item>
+        <item>Thread（线程网络协议）</item>
+        <item>Wi-SUN FAN（智能泛在网络）</item>
+        <item>Wireless M-Bus (meters)（无线仪表总线）</item>
+        <item>NFC / RFID 13.56 MHz（近场通信/射频识别）</item>
+        <item>Z-Wave（智能家居协议）</item>
+        <item>Sigfox（超窄带物联网）</item>
+        <item>e-Czas (225 kHz, Poland)（波兰授时）</item>
+        <item>Meteor scatter（流星余迹通信）</item>
+        <item>GOES DCS（气象卫星数据收集）</item>
+        <item>SBAS（星基增强系统）</item>
+        <item>JT4（业余数字模式）</item>
+        <item>MT63（业余数字模式）</item>
+        <item>FSQ（业余数字模式）</item>
+        <item>IFKP（业余数字模式）</item>
+        <item>SITOR（海上无线电传）</item>
+        <item>DME（测距仪）</item>
+        <item>eLoran / Loran-C（远程导航）</item>
+        <item>ASTERIX（空管数据交换）</item>
+        <item>ARDOP（业余数字模式）</item>
+        <item>Yaesu Fusion（八重洲数字语音）</item>
+        <item>Shortwave（短波）</item>
+        <item>LoRaWAN (all channels)（LoRa 全信道）</item>
+        <item>LoRa satellites（LoRa 卫星）</item>
+        <item>PSK demodulator (experimental)（相移解调,实验）</item>
+        <item>HF waveform ID（短波波形识别）</item>
+        <item>PACTOR-I (experimental)（业余数据模式,实验）</item>
+        <item>ROS (HF)（业余数字模式）</item>
+        <item>SSDV pictures（慢扫描数字图像）</item>
+        <item>EBICab / Eurobalise (needs a user test)（欧洲铁路应答器）</item>
+        <item>Inmarsat (all carriers)（海事卫星全载波）</item>
+        <item>nRF24L01 (needs a user test)（无线收发芯片）</item>
+        <item>Flipper Zero Sub-GHz chat（Flipper 零亚吉赫通信）</item>
+        <item>Mode Builder（模式构建器）</item>
+        <item>Plugins（插件）</item>
+        <item>KAAL（自定义模式）</item>
+        <item>KAVB（自定义模式）</item>
+        <item>KAIT（自定义模式）</item>
+        <item>KAPP（自定义模式）</item>
+        <item>KAFT（自定义模式）</item>
+        <item>KAWS（自定义模式）</item>
+        <item>NOAA APT（诺阿卫星云图）</item>
+        <item>NOAA HRPT（诺阿高分辨图传）</item>
+        <item>NOAA GAC（诺阿全球覆盖）</item>
+        <item>NOAA DSB（诺阿双边带）</item>
+        <item>Meteor HRPT（流星卫星高分辨）</item>
+        <item>Elektro-L RDAS（电子-L 遥测）</item>
+        <item>Arktika-M RDAS（北极-M 遥测）</item>
+        <item>Arktika-M GGAK（北极-M 探测）</item>
+        <item>AWS L-band（L 波段）</item>
+        <item>Inmarsat BGAN（海事卫星宽带）</item>
+        <item>ADS-L（轻型航空监视）</item>
+        <item>MSG Raw Data（气象卫星原始数据）</item>
+        <item>HimawariCast（向日葵广播）</item>
+        <item>GeoNetCast（地球网络广播）</item>
+        <item>Reticulum (RNode)（韧性网络）</item>
+        <item>ExpressLRS（远距离遥控）</item>
+        <item>MAVLink (SiK radio)（无人机数传）</item>
+        <item>FrSky RC (D8 / D16)（富斯遥控）</item>
+        <item>FlySky RC (AFHDS / 2A)（天地飞遥控）</item>
+        <item>Motorola Type II（摩托罗拉集群）</item>
+        <item>TETRA DMO（集群直通模式）</item>
+        <item>OpenSky identifier（开放天空识别）</item>
+        <item>Bluetooth Classic（经典蓝牙）</item>
+        <item>CB radio（市民频段）</item>
+        <item>FRS / GMRS（家庭/通用移动无线电）</item>
+        <item>PMR446 analog（模拟个人无线电）</item>
+        <item>MDC-1200（移动数据编码）</item>
+        <item>Wireless mic finder（无线话筒查找）</item>
+        <item>Kenwood FleetSync（建伍车队同步）</item>
+        <item>Ham FM repeaters（业余调频中继）</item>
+        <item>HFGCS / HF voice（高频指挥网/短波语音）</item>
+        <item>FANET（飞行自组网）</item>
+        <item>OGN tracker（滑翔机跟踪）</item>
+        <item>GBAS VDB（地基增强甚高频）</item>
+        <item>LDACS (structure)（L 波段航空通信）</item>
+        <item>AeroMACS (structure)（航空移动机场通信）</item>
+        <item>End of train (AAR EOT/HOT)（列车尾部装置）</item>
+        <item>DSRC road toll (EN 12253)（道路收费）</item>
+        <item>802.11p V2X (ITS-G5, DSRC)（车联网）</item>
+        <item>C-V2X (structure)（蜂窝车联网）</item>
+        <item>ERMES paging（欧洲无线电寻呼）</item>
+        <item>Marine radar (detect)（船用雷达探测）</item>
+        <item>Weather radar (detect)（气象雷达探测）</item>
+        <item>GOES GRB（气象卫星网格广播）</item>
+        <item>GOES GVAR（气象卫星变量）</item>
+        <item>GOES CDA（气象卫星指令采集）</item>
+        <item>GOES MDL（气象卫星低速链路）</item>
+        <item>GK-2A UHRIT（韩国卫星超高分辨）</item>
+        <item>GK-2A CDAS（韩国卫星采集）</item>
+        <item>S-band CCSDS（S 波段空间数据）</item>
+        <item>Geoscan（地质扫描卫星）</item>
+        <item>Lucky-7（幸运七号卫星）</item>
+        <item>Spino（斯皮诺卫星）</item>
+        <item>Erminaz（埃尔米纳兹卫星）</item>
+        <item>MIL-STD-188-110 serial（军标串行波形）</item>
+        <item>STANAG 4285（北约标准波形）</item>
+        <item>ARQ-E（自动重传纠错）</item>
+        <item>ARQ-N（自动重传纠错）</item>
+        <item>AUTOSPEC（自动单工）</item>
+        <item>SPREAD（扩频）</item>
+        <item>G-TOR（业余数据模式）</item>
+        <item>EFR teleswitch（电力负荷控制）</item>
+        <item>Piccolo Mk VI（皮科洛电传）</item>
+        <item>Coquelet-8（科克雷电传）</item>
+        <item>QRSS grabber（极慢速抓图）</item>
+        <item>DFCW grabber（双频等幅抓图）</item>
+        <item>FSK441（流星余迹通信）</item>
+        <item>ISCAT（离子散射通信）</item>
+        <item>PI4（业余数字模式）</item>
+        <item>Throb（业余数字模式）</item>
+        <item>SuperSID (VLF)（甚低频监测）</item>
+        <item>Riometer（电离层吸收计）</item>
+        <item>Pulsar folding（脉冲星折叠）</item>
+        <item>UMTS cells（通用移动通信小区）</item>
+        <item>Zombie satellites（僵尸卫星）</item>
+        <item>What satellite is this\?（这是什么卫星）</item>
+        <item>UHF SATCOM skimmer（特高频卫星通信监听）</item>
+        <item>Thuraya GMR-1 channels（舒拉亚信道）</item>
+        <item>Starlink detector（星链探测）</item>
+        <item>OneWeb detector（一网探测）</item>
+        <item>TDRS carriers（跟踪中继卫星载波）</item>
+        <item>Tiangong / Shenzhou carriers（天宫/神舟载波）</item>
+        <item>Tsikada / Parus（齐卡达/帆卫星）</item>
+        <item>Gonets（信使卫星）</item>
+        <item>Tiantong signalling（天通信令）</item>
+        <item>Space station（空间站）</item>
+        <item>NavIC（印度区域导航）</item>
+        <item>JPSS HRD (NPP, NOAA-20)（极轨气象高速）</item>
+        <item>JPSS HRD (NOAA-21)（极轨气象高速）</item>
+        <item>EOS DB (Aqua, Aura)（地球观测星载）</item>
+        <item>EOS DB (Terra)（地球观测星载）</item>
+        <item>MetOp X-band dump（气象卫星 X 波段）</item>
+        <item>MetOp-SG DDB（气象卫星数据）</item>
+        <item>Landsat 8/9 X-band（陆地卫星 X 波段）</item>
+        <item>Landsat 8/9 S-band（陆地卫星 S 波段）</item>
+        <item>Proba S-band dump（普罗巴 S 波段）</item>
+        <item>Proba-V X-band dump（普罗巴-V X 波段）</item>
+        <item>GCOM-W1（全球水循环观测）</item>
+        <item>GCOM-C1（全球碳循环观测）</item>
+        <item>STEREO high rate（日地关系天文台）</item>
+        <item>Oceansat-2 DB（海洋卫星二号）</item>
+        <item>Oceansat-3 L-band（海洋卫星三号 L 波段）</item>
+        <item>Saral L-band（萨拉尔 L 波段）</item>
+        <item>Oceansat-3 X-band dump（海洋卫星三号 X 波段）</item>
+        <item>Saral X-band dump（萨拉尔 X 波段）</item>
+        <item>Kanopus-V（堪诺普斯-V）</item>
+        <item>DMSP RTD（国防气象卫星）</item>
+        <item>wfb-ng / OpenHD（无线图传）</item>
+        <item>New Packet Radio (NPR-70)（新分组无线电）</item>
+        <item>WINMOR（业余数据模式）</item>
+        <item>mioty（米提物联网）</item>
+        <item>DECT NR+（数字无绳增强）</item>
+        <item>ISDB-TSB（日本地面广播）</item>
+        <item>Futaba RC (S-FHSS)（双叶遥控）</item>
+        <item>Spektrum RC (DSM2 / DSMX)（斯派克trum 遥控）</item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item>CDMA2000 cells（码分多址小区）</item>
+        <item>TD-SCDMA cells（时分同步码分小区）</item>
+        <item>JT6M（业余数字模式）</item>
+        <item>VDL3（甚高频数据链 3）</item>
+        <item>Meteosat HRDCP（气象卫星高速）</item>
+        <item>DVB-SH（卫星手持电视）</item>
+        <item>STANAG 4539（北约标准波形）</item>
+        <item>3G-ALE（三代自动链路建立）</item>
+        <item>Link 11 CLEW（数据链 11）</item>
+        <item>STANAG 4481 FSK（北约标准频移）</item>
+        <item>DVB-C2（有线数字电视二代）</item>
+        <item>CIS-36-50 / 50-50 (BEE)（独联体波形）</item>
+        <item>CIS-14（独联体波形）</item>
+        <item>CIS-12 (MS5)（独联体波形）</item>
+        <item>CIS-36 (MFSK)（独联体多频移）</item>
+        <item>CIS OFDM HDR（独联体正交频分）</item>
+        <item>CIS-128（独联体波形）</item>
+        <item>CIS-3000（独联体波形）</item>
+        <item>Lightning position (network)（雷电定位,网络）</item>
+        <item>AX100 Mode 5（业余数传）</item>
+        <item>AX100 Mode 6（业余数传）</item>
+        <item>USP（独联体波形）</item>
+        <item>NGHam（业余分组）</item>
+        <item>U482C（独联体波形）</item>
+        <item>BEESAT / Mobitex（蜜蜂卫星/移动数据）</item>
+        <item>HF packet 300 Bd（短波分组）</item>
+        <item>Voice inversion scrambler（语音倒频加密）</item>
+        <item>ELT 121.5 MHz（紧急定位发射机）</item>
+        <item>Fleet Broadcast (UHF SATCOM)（舰队广播）</item>
+        <item>CP16（独联体波形）</item>
+        <item>Schumann resonance monitor（舒曼共振监测）</item>
+        <item>Whistler and tweek detector（哨声与颤声探测）</item>
+        <item>Moon echo (EME) test（月面反射测试）</item>
+        <item>Radio Jove（木星射电）</item>
+        <item>e-CALLISTO solar bursts（太阳射电暴）</item>
+        <item>Aurora / Es / TEP beacons（极光/突发E/电离层信标）</item>
+        <item>RC model PPM (72 MHz)（航模脉位调制）</item>
+        <item>UVB-76 buzzer monitor（蜂鸣器监测）</item>
+        <item>GRAVES meteor echoes（流星余迹回波）</item>
+        <item>Radio Jove bursts（木星射电暴）</item>
+        <item>Beacon propagation monitor（信标传播监测）</item>
+        <item>EM4100 LF RFID (125 kHz)（低频射频识别）</item>
+        <item>UHF RFID reader (EPC Gen2)（超高频射频识别）</item>
+        <item>Qi wireless charging（无线充电）</item>
+        <item>FM modulation monitor（调频调制度监测）</item>
+        <item>AM modulation monitor（调幅调制度监测）</item>
+        <item>Power-line noise locator（电力线噪声定位）</item>
+        <item>Radar pulse analyser（雷达脉冲分析）</item>
+        <item>GNSS interference detector（卫星导航干扰探测）</item>
+        <item>Passband signal classifier（通带信号分类）</item>
+        <item>VLF MSK transmitter monitor（甚低频发射监测）</item>
+        <item>Spectrum occupancy monitor（频谱占用监测）</item>
+        <item>Modulation quality (MER) meter（调制质量表）</item>
+        <item>Carrier frequency accuracy meter（载波频率准确度表）</item>
+        <item>PTT and duty-cycle logger（按键与占空比记录）</item>
+        <item>Intermodulation finder（互调查找）</item>
+        <item>Spur and image finder（杂散与镜像查找）</item>
+        <item>Satellite Doppler curve logger（卫星多普勒记录）</item>
+        <item>Frequency-hopper analyser（跳频分析）</item>
+        <item>Persistent carrier (birdie) finder（固定载波查找）</item>
+        <item>Burst finder（突发查找）</item>
+        <item>Fading analyser（衰落分析）</item>
+        <item>SDR input health meter（接收机健康表）</item>
+        <item>Phase noise meter（相位噪声表）</item>
+        <item>SSB transmitter test meter（单边带发射测试）</item>
+        <item>FM SINAD meter（调频信纳比表）</item>
+        <item>FSK parameter analyser（频移参数分析）</item>
+        <item>Noise figure (Y-factor) meter（噪声系数表）</item>
+        <item>CW keying quality meter（电报键控质量）</item>
+        <item>Noise floor logger（噪底记录）</item>
+        <item>Narrowband FM deviation and CTCSS meter（窄带频偏与音调表）</item>
+        <item>AFSK (TNC) tone tuner（音频频移调谐）</item>
+        <item>OOK / ASK pulse analyser（开关键控脉冲分析）</item>
+        <item>Transmitter frequency stability meter（发射频率稳定度）</item>
+        <item>Crest factor (PAPR / CCDF) meter（峰值因数表）</item>
+        <item>Occupied bandwidth meter（占用带宽表）</item>
+        <item>Spectral kurtosis RFI finder（频谱峰度干扰查找）</item>
+        <item>SDR stream glitch detector（数据流异常探测）</item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item>ILS marker beacons (75 MHz)（仪表着陆指点标）</item>
+        <item>FSK modems (Bell 103, V.21, V.23, Bell 202)（频移调制解调器）</item>
+        <item>SSR interrogations (1030 MHz)（二次监视雷达询问）</item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item></item>
+        <item>DCR (Japan digital convenience radio)（日本数字便携广播）</item>
+        <item>XPA (10 / 20 Bd)（业余数字模式）</item>
+        <item>XPA2（业余数字模式）</item>
+        <item>CROWD36（业余数字模式）</item>
+        <item>FSK200/500 (F01)（独联体波形）</item>
+        <item>FSK200/1000 (F06, F06a)（独联体波形）</item>
+        <item>GW FSK (100 Bd)（独联体频移）</item>
+        <item>KLW（独联体波形）</item>
+        <item>TDCS（时分码分）</item>
+        <item>Horus balloons（霍鲁斯气球）</item>
+        <item>Golay paging (GSC)（戈莱寻呼）</item>
+        <item>STL link (studio-to-transmitter)（演播室到发射链路）</item>
+        <item>SCADA radio telemetry (Modbus, DNP3)（电力远动）</item>
+        <item>ESP-NOW（乐鑫近距通信）</item>
+        <item>Robust Packet (RPR, needs a user test)（鲁棒分组）</item>
+        <item>CATS（分组通信）</item>
+        <item>CMMB（中国移动多媒体广播）</item>
+        <item>Amazon Sidewalk（亚马逊人行道）</item>
+        <item>DVB-NIP（数字电视网络协议）</item>
+        <item>LR-FHSS（远距离跳频）</item>
+        <item>WirelessHART（无线可寻址远程）</item>
+        <item>TBS Crossfire（交叉火力遥控）</item>
+        <item>Auracast（蓝牙广播音频）</item>
+        <item>FM (two-way radio)（调频对讲）</item>
+        <item>Simplex FM（单工调频）</item>
+        <item>PilotAware P3i（飞行员感知）</item>
+        <item>MUSE（多重亚抽样编码）</item>
+        <item>MOBITEX（移动数据）</item>
+        <item>RTK radio (RTCM3)（实时动态差分）</item>
+        <item>DARC（数据广播）</item>
+        <item>Thuraya（舒拉亚卫星）</item>
+        <item>Motorola DTR (900 MHz FHSS)（摩托罗拉跳频）</item>
+        <item>GOES SD（气象卫星）</item>
+    </string-array>
+</resources>

@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// P25 Phase 2 test signal (see p25p2_gen.h).
+#include "dect2/p25p2/p25p2_gen.h"
+#include "dect2/p25p2/p25p2_proto.h"
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <random>
+
+namespace dect2 {
+
+namespace {
+uint64_t mix(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
+}
+
+const int kSlotOf[2][6] = {{0, 2, 4, 6, 8, 11}, {1, 3, 5, 7, 9, 10}};   // the slots of the superframe each logical channel owns, in burst order
+enum Kind { k4V, k2V, kSig };
+// Channel 1 sends 4V 4V 4V 4V 2V SACCH, channel 2 sends 4V 4V 4V 2V 4V SACCH
+Kind kindOf(int channel, int p) {
+    if (p == 5) return kSig;
+    return p == (channel == 1 ? 4 : 3) ? k2V : k4V;
+}
+// The first burst of a call is the PTT and the last signalling burst is the END_PTT: neither carries voice
+bool carriesVoice(const P25p2GenCall& k, int sf, int p) {
+    if (p == 5) return false;
+    return !(p == 0 && sf == k.startSf);
+}
+
+const P25p2GenCall* callAt(const P25p2GenConfig& c, int channel, int sf) {
+    for (const auto& k : c.calls)
+        if (k.channel == channel && sf >= k.startSf && sf < k.startSf + k.nSf) return &k;
+    return nullptr;
+}
+
+} // namespace
+
+void p25p2VoiceBits(int channel, int index, uint8_t bits[72]) {
+    uint64_t x = mix(((uint64_t)channel << 32) ^ (uint64_t)index);
+    for (int i = 0; i < 72; i++) {
+        if (i % 64 == 0 && i) x = mix(x);
+        bits[i] = (uint8_t)((x >> (i % 64)) & 1);
+    }
+}
+
+int p25p2VoiceFrames(const P25p2GenConfig& c, int channel) {
+    int n = 0;
+    for (const auto& k : c.calls) {
+        if (k.channel != channel) continue;
+        for (int sf = k.startSf; sf < k.startSf + k.nSf && sf < c.superframes; sf++)
+            for (int p = 0; p < 6; p++)
+                if (carriesVoice(k, sf, p)) n += kindOf(channel, p) == k4V ? 4 : 2;
+    }
+    return n;
+}
+
+std::vector<uint8_t> p25p2Dibits(const P25p2GenConfig& c) {
+    std::vector<uint8_t> out;
+    uint64_t rs = mix(c.seed);
+    auto rnd = [&]() -> int { rs = mix(rs); return (int)(rs & 3); };
+    for (int i = 0; i < c.leadDibits; i++) out.push_back((uint8_t)rnd());
+    uint8_t seq[p25p2::kScrambleDibits];
+    if (c.scramble) p25p2::scrambleSeq(c.wacn, c.sysId, c.colorCode, seq);
+    else p25p2::scrambleSeq(0, 0, 0, seq);
+    int vidx[3] = {0, 0, 0};
+    int essPart[3] = {0, 0, 0};   // per channel: the next ESS-B part
+    size_t sysIdx = 0;
+    for (int sf = 0; sf < c.superframes; sf++) {
+        uint8_t slots[p25p2::kSlotsPerSuperframe][p25p2::kBurstDibits];
+        for (int ch = 1; ch <= 2; ch++) {
+            for (int p = 0; p < 6; p++) {
+                const int s = kSlotOf[ch - 1][p];
+                uint8_t* b = slots[s];
+                for (int i = 0; i < p25p2::kBurstDibits; i++) b[i] = (uint8_t)rnd();
+                const P25p2GenCall* call = callAt(c, ch, sf);
+                const int nF = c.ownMacLayout ? p25p2::kFacchMacBytes : p25p2::kFacchAirBytes, nS = c.ownMacLayout ? p25p2::kSacchMacBytes : p25p2::kSacchAirBytes;
+                auto sig = [&](bool facch, const std::vector<uint8_t>& mac) {
+                    uint8_t cw[p25p2::kPayloadDibits];
+                    if (c.ownMacLayout) {
+                        p25p2::macEncode(facch, mac.data(), cw);
+                        p25p2::payloadPut(cw, facch ? p25p2::kFacchDibits : p25p2::kSacchDibits, b);
+                    } else {
+                        uint8_t pay[p25p2::kPayloadDibits];
+                        p25p2::macEncodeAir(facch, mac.data(), pay);
+                        p25p2::payloadPut(pay, p25p2::kPayloadDibits, b);
+                    }
+                    p25p2::duidPut(facch ? p25p2::kDuidFacch : p25p2::kDuidSacch, b);
+                };
+                if (!call) {
+                    const bool facch = p != 5;
+                    const int n = facch ? nF : nS;
+                    if (c.sysMsgs.empty()) sig(facch, p25p2::macIdle(n));
+                    else sig(facch, p25p2::macSignal(n, std::vector<std::vector<uint8_t>>(1, c.sysMsgs[sysIdx++ % c.sysMsgs.size()])));
+                    continue;
+                }
+                const bool first = sf == call->startSf, last = sf == call->startSf + call->nSf - 1;
+                auto callMi = [&](uint8_t m[9]) { for (int i = 0; i < 9; i++) m[i] = (uint8_t)(call->algId == p25p2::kAlgClear ? 0 : 0x11 * (i + 1)); };
+                if (first && p == 0) {
+                    uint8_t pm[9];
+                    callMi(pm);
+                    if (call->noPtt) sig(true, p25p2::macIdle(nF));
+                    else sig(true, call->pttInfo ? p25p2::macPtt(nF, call->src, call->group, call->algId, call->algId == p25p2::kAlgClear ? 0 : call->keyId, pm) : p25p2::macPtt(nF, call->src, call->group, call->algId));
+                    continue;
+                }
+                if (last && p == 5) { sig(true, p25p2::macEndPtt(nF, call->src, call->group, c.colorCode)); continue; }
+                if (p == 5) {
+                    sig(false, call->unitToUnit ? p25p2::macActiveUu(nS, call->svcOpts, call->group, call->src)
+                                                : p25p2::macActive(nS, call->svcOpts, call->group, call->src));
+                    continue;
+                }
+                uint8_t mi[9];
+                callMi(mi);
+                uint8_t essB[16], essA[28];
+                p25p2::essEncode(call->algId, call->algId == p25p2::kAlgClear ? 0 : call->keyId, mi, essB, essA);
+                if (call->noEss) { for (auto& v : essB) v = (uint8_t)(rnd() | (rnd() << 2)); for (auto& v : essA) v = (uint8_t)(rnd() | (rnd() << 2)); }
+                else if (sf == call->essBadSf) for (auto& v : essA) v = (uint8_t)(rnd() | (rnd() << 2));
+                const bool is4v = kindOf(ch, p) == k4V;
+                for (int k = 0; k < (is4v ? 4 : 2); k++) {
+                    uint8_t bits[p25p2::kVoiceBits];
+                    char fr[4][24];
+                    p25p2VoiceBits(ch, vidx[ch]++, bits);
+                    p25p2::ambeUnflatten(bits, fr);
+                    p25p2::ambePut(fr, p25p2::kVoiceOff[k], b);
+                }
+                if (is4v) {
+                    if (essPart[ch] >= 4) essPart[ch] = 0;
+                    p25p2::hexbitsPut(essB + 4 * essPart[ch], 4, b + p25p2::kEssBPos);
+                    essPart[ch]++;
+                    p25p2::duidPut(p25p2::kDuid4V, b);
+                } else {
+                    p25p2::hexbitsPut(essA, 16, b + p25p2::kEssA1Pos);
+                    p25p2::hexbitsPut(essA + 16, 12, b + p25p2::kEssA2Pos);
+                    essPart[ch] = 0;
+                    p25p2::duidPut(p25p2::kDuid2V, b);
+                }
+            }
+        }
+        for (int s = 0; s < p25p2::kSlotsPerSuperframe; s++) {
+            uint8_t* b = slots[s];
+            for (int i = p25p2::kIschDibits; i < p25p2::kBurstDibits; i++) {
+                if (i == p25p2::kDuidPos[0] || i == p25p2::kDuidPos[1] || i == p25p2::kDuidPos[2] || i == p25p2::kDuidPos[3]) continue;
+                b[i] ^= seq[s * p25p2::kBurstDibits + i];
+            }
+            if (s & 2) p25p2::ischSync(b);
+            else p25p2::ischInfo(p25p2::ischInfoOf(s & 1, s / 4, 0, sf & 3), b);
+            out.insert(out.end(), b, b + p25p2::kBurstDibits);
+        }
+    }
+    if (c.dropFirstSlots > 0) out.erase(out.begin() + c.leadDibits, out.begin() + c.leadDibits + (size_t)c.dropFirstSlots * p25p2::kBurstDibits);
+    return out;
+}
+
+std::vector<cf32> p25p2Modulate(const std::vector<uint8_t>& dibits, const P25p2GenConfig& c) {
+    const double pi = 3.14159265358979323846;
+    const int sps = std::max(2, (int)std::lround(c.rate / p25p2::kSymbolRate));
+    const double fs = sps * p25p2::kSymbolRate;
+    const int span = 6;
+    std::vector<double> g((size_t)(2 * span * sps + 1));
+    for (size_t i = 0; i < g.size(); i++) g[i] = p25p2::rrcImpulse(((double)i - span * sps) / sps, p25p2::kRollOff);
+    const size_t nSym = dibits.size();
+    std::vector<std::complex<double>> sym(nSym);
+    int phase8 = 0;   // multiples of pi/4
+    for (size_t k = 0; k < nSym; k++) {
+        phase8 += p25p2::dibitStep(dibits[k]);
+        sym[k] = std::polar(1.0, phase8 * pi / 4);
+    }
+    const size_t nOut = (nSym + 2 * span) * (size_t)sps;
+    std::vector<std::complex<double>> y(nOut);
+    for (size_t k = 0; k < nSym; k++) {
+        const size_t centre = (k + span) * (size_t)sps;
+        for (int j = -span * sps; j <= span * sps; j++) y[centre + (size_t)(j + 0)] += sym[k] * g[(size_t)(j + span * sps)];
+    }
+    double pw = 0;
+    for (const auto& v : y) pw += std::norm(v);
+    const double scale = pw > 0 ? 1.0 / std::sqrt(pw / (double)nOut) : 1.0;
+    std::mt19937_64 rng(c.seed * 977 + 13);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    const double nsig = std::sqrt(std::pow(10.0, -c.snrDb / 10.0) * (fs / p25p2::kSymbolRate) / 2.0);
+    std::vector<cf32> out(nOut);
+    for (size_t n = 0; n < nOut; n++) {
+        std::complex<double> v = y[n] * scale * std::polar(1.0, 2 * pi * c.cfoHz * (double)n / fs);
+        if (c.snrDb < 200) v += std::complex<double>(nd(rng) * nsig, nd(rng) * nsig);
+        out[n] = cf32((float)v.real(), (float)v.imag());
+    }
+    return out;
+}
+
+} // namespace dect2

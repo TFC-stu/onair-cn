@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#232629" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><title>OnAir SDR Live Map</title>
+  <meta name="description" content="Live aircraft, ships, radiosondes, satellites and more, received by radio amateurs and hobbyists running OnAir SDR. A free, open community map: stations share only what they decode, and only when they choose to.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="OnAir SDR">
+  <meta property="og:title" content="OnAir SDR Live Map">
+  <meta property="og:description" content="Live aircraft, ships, radiosondes, satellites and more, received by radio amateurs and hobbyists running OnAir SDR. A free, open community map: stations share only what they decode, and only when they choose to.">
+  <meta property="og:url" content="https://map.on-air.dev/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="OnAir SDR Live Map">
+  <meta name="twitter:description" content="Live aircraft, ships, radiosondes, satellites and more, received by radio amateurs and hobbyists running OnAir SDR. A free, open community map: stations share only what they decode, and only when they choose to.">
+  <link href="https://unpkg.com/maplibre-gl@5.7.3/dist/maplibre-gl.css" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=25">
+  <link rel="stylesheet" href="/mobile.css?v=25" media="(max-width: 860px)">
+</head>
+<body>
+  <div id="map"></div>
+
+  <div class="menubar">
+    <button type="button" class="panel-btn" id="panelBtn" aria-label="Layers and tracks" aria-expanded="false" aria-controls="rail"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Filters</span></button>
+    <a class="name" href="https://on-air.dev">OnAir SDR</a>
+    <span class="sep">/</span>
+    <span class="cur">Map</span>
+    <span class="pill" id="link"><i></i><span>connecting</span></span>
+    <span class="load" id="load" hidden title="Estimated hub capacity (not CPU). 100% means very busy — new ingests may be slowed.">
+      <span class="load-track" aria-hidden="true"><span class="load-fill" id="loadFill"></span></span>
+      <span class="load-pct" id="loadPct">0%</span>
+    </span>
+    <span class="counts" id="counts" aria-label="Tracks per layer"></span>
+    <span class="clock" id="clock"></span>
+    <span class="viewers" id="viewers" hidden></span>
+    <button type="button" class="bychip" id="byChip" hidden></button>
+    <div class="search">
+      <input id="q" type="search" placeholder="Search callsign, reg, hex, MMSI, user" aria-label="Search callsign, registration, ICAO hex, MMSI or user name" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+      <kbd class="slash" aria-hidden="true">/</kbd>
+      <ul id="results" role="listbox" aria-label="Search results" hidden></ul>
+    </div>
+    <button type="button" class="tbtn" id="themeBtn" title="Theme: auto (T to change)" aria-label="Theme: auto. Press to change"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor"/></svg></button>
+    <button type="button" class="tbtn" id="helpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="2.5" y="5" width="15" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 8.5h1M8.5 8.5h1M11.5 8.5h1M14 8.5h.5M6 11.8h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+    <a class="link donate" href="https://ko-fi.com/adswill" rel="noopener noreferrer" title="Donate on Ko-fi to help keep map.on-air.dev online">Support</a>
+    <a class="link" href="/leaders" title="Badges and leaderboard of the stations that share to this map">Badges</a>
+    <a class="link" href="https://on-air.dev">Download</a>
+  </div>
+
+  <div class="rail-backdrop" id="railBackdrop" hidden></div>
+  <aside class="rail" id="rail">
+    <div class="grab" aria-hidden="true"></div>
+    <div class="ptitle row">
+      <span>Layers</span>
+      <span class="acts"><button type="button" id="layersAll">All</button><button type="button" id="layersNone">None</button><button type="button" id="railClose" class="rclose" aria-label="Close filters">Done</button></span>
+    </div>
+    <div id="layers" role="group" aria-label="Layers"></div>
+    <label class="altopt"><input type="checkbox" id="gpsJam"><span>GPS interference (community)</span></label>
+    <div class="altlegend" id="jamLegend" hidden><div id="jamBar" class="jambar"></div><div class="jamnote">Share of aircraft reporting a degraded GPS position per 0.5&deg; cell, last 2 h, cells with 3+ aircraft. An indicator, not proof of jamming.</div></div>
+    <div class="ptitle"><span>Filters</span><span class="acts"><button type="button" id="filtersReset">Reset</button></span></div>
+    <div class="fsec">
+      <label class="frow"><span>Report age</span><select id="ageSel" aria-label="Show only tracks reported within"></select></label>
+      <div class="fnote" id="ageNote">Older icons fade out. The age filter hides them.</div>
+    </div>
+    <details class="ham" id="hamPanel">
+      <summary>Ham contacts <span class="n" id="hamN">0</span></summary>
+      <div class="hamf">
+        <select id="hamBand" aria-label="Band"></select>
+        <select id="hamMode" aria-label="Mode"></select>
+        <select id="hamAge" aria-label="Time"><option value="">Any time</option><option value="15">15 min</option><option value="60" selected>1 h</option><option value="360">6 h</option><option value="1440">24 h</option></select>
+      </div>
+      <label class="altopt"><input type="checkbox" id="hamLines" checked><span>Lines between stations</span></label>
+      <ul id="hamList" class="hamlist"></ul>
+    </details>
+    <div class="ptitle">Key</div>
+    <label class="altopt"><input type="checkbox" id="altColor"><span>Colour aircraft by altitude</span></label>
+    <div class="altlegend" id="altLegend" hidden><i id="altBar"></i><div><span>0</span><span>10k</span><span>20k</span><span>30k</span><span>40k ft</span></div></div>
+    <div class="key">
+      <div><i style="background:#e6e8ea"></i>ADS-B</div>
+      <div><i style="background:#5096dc"></i>Satellite</div>
+      <div title="ACARS and VDL2 messages carry a position but no heading."><i style="background:#dc4848"></i>ACARS / VDL2</div>
+      <div class="keynote">The first position of an aircraft is a dot. ACARS and VDL2 messages only give a position, not the direction of flight. When a second position arrives (at least 15 m from the first) the map works out the heading from the two points, and the dot becomes a plane icon.</div>
+      <div><i style="background:#e6c640"></i>HFDL</div>
+      <div><i style="background:#6ccc7a"></i>FLARM</div>
+      <div><i style="background:#969a9e"></i>Stale</div>
+    </div>
+    <details class="iconkey"><summary>Icon legend</summary><div id="iconkey"></div></details>
+    <div class="ptitle row">
+      <span>Tracks</span>
+      <span class="n" id="trackn">0</span>
+    </div>
+    <div id="list"></div>
+    <div class="note" id="hint"><strong>Nothing on the map yet.</strong> In OnAir SDR choose Server, then Send data to map server, and decode something that reports a position. <a href="/?demo=1">Preview with demo data</a></div>
+    <div class="note"><a href="#" data-privacy>Privacy choices</a></div>
+    <div class="attrib">© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors</div>
+  </aside>
+
+  <div class="demo-banner" id="demoBanner" hidden>DEMO &mdash; synthetic aircraft, ships and sondes for previewing the page. Not real traffic.</div>
+  <div class="overlay" id="overlay" role="status"><span class="spin" aria-hidden="true"></span><span>Connecting to the live feed&hellip;</span></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <aside class="pane inspect" id="card" aria-label="Track details" hidden></aside>
+  <div class="tip" id="tip" role="tooltip" hidden></div>
+  <div class="help" id="help" role="dialog" aria-modal="true" aria-labelledby="helpT" hidden>
+    <div class="help-box"><div class="help-h"><strong id="helpT">Keyboard shortcuts</strong><button type="button" id="helpClose" aria-label="Close">&times;</button></div><dl id="helpList"></dl></div>
+  </div>
+
+  <div class="status">
+    <span id="cursor">—</span>
+    <span class="keys" title="Keyboard shortcuts"><kbd>/</kbd> search <kbd>Esc</kbd> close</span>
+    <span class="grow"></span>
+    <span id="zoom"></span>
+    <span>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></span>
+    <span>· <a href="#" data-privacy>Privacy choices</a></span>
+    <span class="donate">· <a href="https://ko-fi.com/adswill" rel="noopener noreferrer">Ko-fi</a> — keeps this site running</span>
+  </div>
+
+  <div class="consent" id="consent" role="dialog" aria-modal="false" aria-labelledby="consentT" hidden>
+    <strong id="consentT">Aircraft photos</strong>
+    <p>Photos of a selected aircraft come from Planespotters.net and are loaded by your browser, which tells them your IP address. Nothing is requested until you say yes. No tracking or analytics are used on this site. If a station chose to send a name, that name is public: it is shown on the icons that station heard last and can be searched.</p>
+    <div class="cbtns">
+      <button type="button" id="consentAccept">Accept</button>
+      <button type="button" id="consentAlways">Always yes</button>
+      <button type="button" id="consentDecline">Decline</button>
+    </div>
+    <div class="cstate"><span id="consentState"></span> <button type="button" id="consentForget" class="linkbtn" hidden>Forget my saved choice</button></div>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@5.7.3/dist/maplibre-gl.js"></script>
+  <script type="module" src="/app.js?v=26"></script>
+</body>
+</html>

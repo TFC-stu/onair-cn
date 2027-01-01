@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// thread_name.h: the name is set on the thread, kept short on Linux, and namedThread names its thread
+#include "dect2/common/thread_name.h"
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include <chrono>
+
+static int fails = 0;
+// a worker that never ends, held in a namespace-scope variable as the app's webhook and watch-list workers are (#871):
+// a plain std::thread here ends the program with std::terminate when main returns
+static dect2::StaticThread gForever;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+
+int main() {
+    CHECK(dect2::clipThreadName("onair-short") == "onair-short");
+    CHECK(dect2::clipThreadName("onair-a-very-long-thread-name", 15) == "onair-a-very-lo");
+    CHECK(dect2::clipThreadName(nullptr).empty());
+#if !defined(_WIN32)
+    std::string seen;
+    std::thread t = dect2::namedThread("onair-test", [&seen](int) { seen = dect2::currentThreadName(); }, 1);
+    t.join();
+    CHECK(seen == "onair-test");
+    std::string longSeen;
+    std::thread u = dect2::namedThread("onair-this-name-is-way-too-long-for-linux-and-macos-limits-both-xxxxxxxxxxxxxxxxxxxxxxxx", [&] { longSeen = dect2::currentThreadName(); });
+    u.join();
+    CHECK(!longSeen.empty() && longSeen.size() <= dect2::kThreadNameMax);   // cut, never dropped
+    CHECK(longSeen.rfind("onair-this-na", 0) == 0);
+    dect2::setThreadName("onair-main");
+    CHECK(dect2::currentThreadName() == "onair-main");
+    dect2::setThreadName("");   // ignored
+    CHECK(dect2::currentThreadName() == "onair-main");
+#endif
+    // the scheduling class by name: savers are background, uploads utility, the rest (the sample path) untouched
+    CHECK(dect2::threadNameClass("onair-results") == 2);
+    CHECK(dect2::threadNameClass("onair-mapsend") == 1);
+    CHECK(dect2::threadNameClass("onair-analysis") == 0);
+    CHECK(dect2::threadNameClass("onair-src") == 0);
+    CHECK(dect2::threadNameClass(nullptr) == 0);
+    {
+        bool ran = false;
+        std::thread b = dect2::namedThread("onair-results", [&] { ran = true; });
+        b.join();
+        CHECK(ran);
+    }
+    {   // StaticThread: replacing a running thread detaches it; the one still running at exit is detached by the destructor
+        auto forever = [] { for (;;) std::this_thread::sleep_for(std::chrono::seconds(1)); };
+        gForever = dect2::namedThread("onair-test-a", forever);
+        gForever = dect2::namedThread("onair-test-b", forever);
+        CHECK(gForever.joinable());
+        bool ran = false;
+        dect2::StaticThread j = dect2::namedThread("onair-test-c", [&] { ran = true; });
+        j.join();
+        CHECK(ran && !j.joinable());
+        // kept in a container and moved (webshare's jobs, the states of the windows): the move keeps the thread, a finished one left
+        // unjoined in a static vector is detached at exit instead of ending the program (#871)
+        static std::vector<dect2::StaticThread> jobs;
+        jobs.push_back(dect2::namedThread("onair-test-d", [] {}));
+        jobs.push_back(dect2::namedThread("onair-test-e", forever));
+        dect2::StaticThread moved = std::move(jobs[0]);
+        CHECK(moved.joinable() && !jobs[0].joinable());
+        moved.join();
+        jobs[0] = std::move(jobs[1]);
+        CHECK(jobs[0].joinable() && !jobs[1].joinable());
+    }
+    if (!fails) std::printf("thread_name OK\n");
+    return fails ? 1 : 0;
+}

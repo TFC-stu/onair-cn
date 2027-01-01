@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// Shortwave wiring: the tuning is registered under its engine standard, the mode row (in the HF group), the family and poll-slot counts, the engine
+// cases, the panel hook, the General screen sharing, the doc page and the decoder buttons: every decoder in the table has a receiver behind it.
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include "dect2/engine/mode_tuning.h"
+#include "dect2/shortwave/shortwave_rx.h"
+#include "dect2/shortwave/shortwave_route.h"
+#include "../../app/shortwave/sw_band_memory.h"
+
+static int fails = 0;
+#define CHECK(c, ...) do { if (!(c)) { std::printf("FAIL line %d: ", __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); fails++; } } while (0)
+
+static std::string readFile(const std::string& rel) {
+    std::ifstream in(std::string(DECT2_SOURCE_DIR) + "/" + rel);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+static bool has(const std::string& s, const char* t) { return s.find(t) != std::string::npos; }
+
+int main() {
+    const dect2::ModeTuning mt = dect2::shortwaveTuning();
+    CHECK(mt.stdMode == 214 && dect2::modeTuningById("shortwave") && dect2::modeTuningById("shortwave")->stdMode == 214 && dect2::modeTuning(214), "tuning table");
+    CHECK(mt.minMhz <= 0.2 && mt.maxMhz >= 30 && mt.minSampleRate <= 250000, "covers the HF bands, works from a narrow HF radio");
+    const std::string table = readFile("app/ui/mode_table.cpp");
+    CHECK(has(table, "{212, \"Shortwave\", 29,"), "mode row in the HF UTILITY group");
+    CHECK(has(readFile("app/panels/modeui.cpp"), "case 212: return &kShortwaveUi;"), "panel hook");
+    { const std::string a = readFile("app/app.h"); const size_t q = a.find("constexpr int kNumFamilies = "); CHECK(q != std::string::npos && atoi(a.c_str() + q + 29) >= 213, "kNumFamilies"); CHECK(has(a, "isGeneralFamily"), "General screen shared"); }
+    { const std::string e = readFile("core/include/dect2/engine/engine.h"); const size_t q = e.find("kPollSeqSlots = "); CHECK(q != std::string::npos && atoi(e.c_str() + q + 16) >= 189, "kPollSeqSlots"); }
+    CHECK(has(readFile("core/src/engine/engine_telemetry.cpp"), "case 213: return pollStd(rxSw_, 213, t, seqs[188]"), "telemetry case");
+    const std::string eng = readFile("core/src/engine/engine.cpp");
+    CHECK(has(eng, "a == 213) rxSw_.feed(x, n)") && has(eng, "case 213: f(rxSw_);"), "engine feed and reset");
+    CHECK(has(readFile("core/src/engine/engine_place.cpp"), "case 213: rxSw_.configure(r);") && has(readFile("core/src/engine/engine_place.cpp"), "case 213: off(rxSw_);"), "engine place");
+    const std::string modes = readFile("core/src/engine/modes.cpp");
+    CHECK(has(modes, "shortwaveTuning()") && has(modes, "case 214: return makeShortwaveSynth") && has(modes, "case 213: return shortwaveSummary"), "modes.cpp wiring");
+    CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| Shortwave | 212 | 214 | 213 | 188 |"), "docs/MODE-NUMBERS.md row");
+    const std::string doc = readFile("docs/SHORTWAVE-MODE.md");
+    CHECK(has(doc, "RTTY") && has(doc, "Codec2") && has(doc, "setDetected") && has(doc, "KiwiSDR") && has(doc, "Airspy HF+"), "the doc names the decoders, the hook and the radios");
+    const std::string ui = readFile("app/shortwave/shortwave_ui.cpp");
+    CHECK(has(ui, "Decoders available") && has(ui, "Auto") && has(ui, "Advanced"), "the screen has the strip, Auto and Advanced");
+    // every decoder button has a receiver behind it (a case in makeSlot) and a typical frequency
+    const std::string rx = readFile("core/src/shortwave/shortwave_rx.cpp");
+    int n = 0;
+    const dect2::swr::DecoderInfo* tab = dect2::swr::decoderTable(n);
+    CHECK(n == dect2::swr::kDecCount && tab[0].defMhz > 0, "decoder table");
+    CHECK(has(rx, "case Dec::Rtty") && has(rx, "case Dec::Cw") && has(rx, "case Dec::Psk") && has(rx, "case Dec::Js8") && has(rx, "case Dec::Ale") && has(rx, "case Dec::Ardop") &&
+          has(rx, "case Dec::Pactor") && has(rx, "case Dec::Mt63") && has(rx, "case Dec::Fsq") && has(rx, "case Dec::Ifkp") && has(rx, "case Dec::Navtex") && has(rx, "case Dec::TimeSig") && has(rx, "case Dec::HfId"),
+          "makeSlot covers the decoders");
+    {   // the band buttons: 80 m, then 20 m, then 80 m again must be on 80 m (the new frequency used to be kept under the band just left)
+        swbands::Memory m;
+        const swbands::Span b80{"ham.80 m", 3500, 3800, 3650}, b20{"ham.20 m", 14000, 14350, 14200}, h15{"ham.15 m", 21000, 21450, 21225}, bc15{"15 m", 18900, 19020, 18960};
+        CHECK(m.open(b80) == 3650, "first time: the usual frequency");
+        CHECK(m.keep(b80, 3700) && m.open(b80) == 3700, "the last frequency comes back");
+        CHECK(!m.keep(b80, 14200) && m.open(b80) == 3700, "a frequency of another band is not kept: %g", m.open(b80));
+        CHECK(m.keep(b20, 14210) && m.open(b20) == 14210 && m.open(b80) == 3700, "two bands");
+        CHECK(!m.keep(b20, 14210.1), "a tiny move is not written again");
+        CHECK(m.keep(bc15, 18950) && m.open(h15) == 21225, "the broadcast 15 m band is not the amateur one");
+    }
+    std::printf(fails ? "shortwave mode: %d FAILED\n" : "shortwave mode: all passed\n", fails);
+    return fails ? 1 : 0;
+}

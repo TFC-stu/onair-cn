@@ -1,0 +1,215 @@
+# Android app (android/): builds the APK. It never publishes anything: the APK is a workflow artifact only.
+#  - a version tag (v0.3.0, v0.3.0-beta.1) and "Run workflow" by hand: libonair.so (the desktop core for arm64-v8a, Rust included) +
+#    the signed release APK. Signing comes from repository secrets (android/README.md, "Signing"); without them the APK is unsigned.
+#  - a push to an android-* branch that touches android/: a quick check without the native library (JNI table, Kotlin compile,
+#    debug APK), so the Android work can be tested on GitHub instead of a laptop.
+name: Android
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['android-*']
+    paths: ['android/**', '.github/workflows/android.yml']
+  schedule:
+    - cron: "47 3 * * *"   # nightly: the native link check below (and the ccache it saves, which a run on any branch can restore)
+  workflow_dispatch:
+    inputs:
+      link:
+        description: "Only the native link check on Linux (core + JNI bridge, no APK)"
+        type: boolean
+        default: false
+      native:
+        description: "Build libonair.so and the release APK (off: quick Kotlin-only debug build)"
+        type: boolean
+        default: true
+      debug:
+        description: "Debug APK with the native library (never uses the signing key; for testing a branch)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# ccache around the core's compile (CMake uses it when it is installed); restored from the newest older run, saved also when the run fails
+env:
+  CCACHE_MAXSIZE: 1G
+  CCACHE_COMPILERCHECK: content
+  CCACHE_COMPRESS: "true"
+
+  NDK_VERSION: "27.2.12479018"
+  CMAKE_VERSION: "3.31.5"
+
+jobs:
+  check:
+    name: Kotlin check (no native library)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') || (github.event_name == 'workflow_dispatch' && !inputs.native && !inputs.debug && !inputs.link)
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: android } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c   # v5.0.2
+      - name: JNI declarations match the C++ bridge
+        run: python3 tools/check_jni.py
+      - name: Scripts
+        run: bash -n tools/build_native.sh && python3 -m py_compile tools/*.py
+      - name: The generated mode list and results are current
+        run: |
+          python3 tools/gen_modes.py && python3 tools/gen_results_map.py
+          git diff --exit-code -- tools/mode_order.txt app/src/main/res/values/modes.xml app/src/main/java/io/github/adswill/onair/Modes.kt native/src/results_generic_map.inc
+      - name: Debug APK (Kotlin compile, resources, manifest)
+        run: ./gradlew --no-daemon assembleDebug
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+      # docs/CODECS.md "DRA+ on Android": the steps a user follows to build the CDR sound add-on for the phone. Only a check that they work
+      # (the decoder source is downloaded from its own repository by extract_dra.py); the library is never uploaded or packaged.
+      - name: The DRA+ add-on steps build for arm64 with the NDK (not packaged)
+        continue-on-error: true
+        working-directory: tools/addons/dra
+        run: |
+          python3 extract_dra.py
+          cmake -S . -B build-android -DDRA_SRC=dra_src -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28
+          cmake --build build-android
+          file build-android/libonair_dra.so
+          "$ANDROID_NDK_LATEST_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined-only build-android/libonair_dra.so | grep -E 'DRADec(Create|Destroy|GetFrameInfo|SendData|RecvFrame)'
+          rm -rf build-android dra_src
+      - uses: actions/upload-artifact@v7
+        with: { name: onair-android-debug-no-native, path: android/app/build/outputs/apk/debug/*.apk, retention-days: 7 }
+
+  # The link of the core and the JNI bridge with the NDK, on Linux (the APK job below needs macOS). The quick gate (tools/gate/gate_check.py android)
+  # only compares names with tools/gate/android_unreached.txt; this is the real link, so a call the Android library lacks fails the night it
+  # was merged, not on release day (4.4: av_dict_set_int). It also runs by hand (input "link").
+  link:
+    name: Native link (arm64-v8a, Linux)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.link)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build tools and headers
+        run: |
+          tools/release/retry.sh tools/release/apt_update.sh -qq
+          tools/release/retry.sh sudo apt-get install -y -o Acquire::Retries=5 pkg-config ccache libhackrf-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+      - name: Headers only (the distribution's pkg-config files would put the host's glibc headers before the NDK's)
+        run: |
+          android/tools/stage_host_headers.sh "$RUNNER_TEMP/host-headers"
+          echo "PKG_CONFIG_LIBDIR=$RUNNER_TEMP/host-headers/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/android-native-deps
+        with: { ndk: "${{ env.NDK_VERSION }}", cmake: "${{ env.CMAKE_VERSION }}" }
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-android-linux-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'android/native/CMakeLists.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-android-linux-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'android/native/CMakeLists.txt') }}-
+            ccache-android-linux-
+      - name: libonair.so (core + JNI bridge)
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+        run: JOBS=$(nproc) android/tools/build_native.sh
+      - name: Save ccache
+        if: always() && github.event_name == 'schedule'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-android-linux-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'android/native/CMakeLists.txt') }}-${{ github.run_id }}
+
+  apk:
+    name: Release APK (arm64-v8a)
+    # schedule: the nightly builds libonair.so only and saves its ccache under main, so a release tag starts warm (5.0: the 4.9 APK spent 25 min
+    # compiling: its cache was only saved by releases and had long been evicted by the next one)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.native || inputs.debug) && !inputs.link)
+    runs-on: ubuntu-24.04        # was macos-15: on 5.6's release day the job waited 15 min for a Mac and was cancelled; the NDK builds the same on Linux
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c   # v5.0.2
+      - name: Build tools and headers
+        run: |
+          tools/release/retry.sh tools/release/apt_update.sh -qq
+          tools/release/retry.sh sudo apt-get install -y -o Acquire::Retries=5 pkg-config ccache libhackrf-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+      - name: Headers only (the distribution's pkg-config files would put the host's glibc headers before the NDK's)
+        run: |
+          android/tools/stage_host_headers.sh "$RUNNER_TEMP/host-headers"
+          echo "PKG_CONFIG_LIBDIR=$RUNNER_TEMP/host-headers/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/android-native-deps
+        with: { ndk: "${{ env.NDK_VERSION }}", cmake: "${{ env.CMAKE_VERSION }}" }
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "ONAIR_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"; fi
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-android-apk-linux-${{ github.run_id }}
+          restore-keys: |
+            ccache-android-apk-linux-
+            ccache-android-linux-
+      - name: libonair.so (core + JNI bridge)
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+        run: JOBS=$(nproc) android/tools/build_native.sh
+      - name: Save ccache (the nightly run, under main)
+        if: success() && github.event_name == 'schedule'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-android-apk-linux-${{ github.run_id }}
+      - name: Debug APK (no signing key)
+        if: github.event_name == 'workflow_dispatch' && inputs.debug
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.debug
+        with: { name: onair-android-debug, path: android/app/build/outputs/apk/debug/*.apk, retention-days: 7 }
+      # Signing only when the secrets exist (android/README.md, "Signing"). The keystore never goes in the log or an artifact: it is decoded to the
+      # runner's temp folder for the one Gradle step, the passwords reach only that step, and the file is removed afterwards whatever happened.
+      - name: Signing key from secrets
+        id: signing
+        if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || !inputs.debug)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is built unsigned"; echo "have=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          umask 077
+          echo "$KS_B64" | base64 --decode > "$RUNNER_TEMP/onair-release.jks"
+          echo "have=true" >> "$GITHUB_OUTPUT"
+      # Two steps because an empty ONAIR_STORE_FILE would count as a keystore path in android/app/build.gradle.kts
+      - name: Release APK (signed)
+        if: (github.event_name != 'workflow_dispatch' || !inputs.debug) && steps.signing.outputs.have == 'true'
+        working-directory: android
+        env:
+          ONAIR_STORE_FILE: ${{ runner.temp }}/onair-release.jks
+          ONAIR_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ONAIR_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ONAIR_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Release APK (unsigned, no signing secrets)
+        if: github.event_name != 'schedule' && ((github.event_name != 'workflow_dispatch' || !inputs.debug) && steps.signing.outputs.have != 'true')
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Remove the signing key
+        if: always() && steps.signing.outputs.have == 'true'
+        run: rm -f "$RUNNER_TEMP/onair-release.jks"
+      - name: Name the APK
+        if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || !inputs.debug)
+        run: |
+          V="${ONAIR_VERSION:-$(grep -m1 -oE 'project\(OnAir VERSION [0-9.]+' CMakeLists.txt | awk '{print $3}')}"
+          mkdir -p out
+          for f in android/app/build/outputs/apk/release/*.apk; do
+            case "$f" in *unsigned*) cp "$f" "out/OnAir-$V-android-unsigned.apk" ;; *) cp "$f" "out/OnAir-$V-android.apk" ;; esac
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || !inputs.debug)
+        with: { name: onair-android-apk, path: out/*.apk, retention-days: 30 }

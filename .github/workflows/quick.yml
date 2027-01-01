@@ -1,0 +1,365 @@
+# Quick check for one worker branch: ONE job that builds only the named tests (plus optional targets) and runs them.
+# Far cheaper than ci.yml (one runner instead of ~13), so many branches can check at once.
+#   gh workflow run quick.yml -R adswill/OnAir-SDR --ref <branch> -f tests="wide_placed drm_engine" [-f targets="dect2cli"] [-f os=macos]
+#   gh workflow run quick.yml -R adswill/OnAir-SDR --ref <branch> -f gate=true -f targets=dect2     # the gate, then a build of the app
+#   gh workflow run quick.yml -R adswill/OnAir-SDR --ref <branch> -f tests=auto -f base=<integration branch>   # every test the change can affect (tools/ci_select.py, against
+#       the merge base with main: the changed areas, the files that include a changed header, and the smoke set). A change that reaches
+#       shared code (scope wide) runs the wide scope's tests up to 5 s here; the integration branch's ci.yml runs the rest (docs/CI-FAST.md, 5.0)
+name: Quick
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "space-separated ctest names; each builds target test_<name> (may be empty when targets is set); auto: every test the change can affect"
+        default: ""
+      targets:
+        description: "extra CMake targets to build (optional)"
+        default: ""
+      cmake_args:
+        description: "extra configure flags, e.g. -DDECT2_SANITIZE=ON (optional; no ccache reuse then)"
+        default: ""
+      env:
+        description: "NAME=value pairs set for the tests, separated by spaces or semicolons, e.g. ONAIR_TEST_LONG=1 (optional)"
+        default: ""
+      timeout:
+        description: "ctest --timeout in seconds for tests without their own"
+        default: "900"
+      minutes:
+        description: "job time limit in minutes (long sweeps)"
+        default: "90"
+      os:
+        description: "linux, linux-arm (ubuntu-24.04-arm, arm64 NEON), macos or windows (Windows: a separate MSYS2 UCRT64 job like the Windows shards of ci.yml)"
+        type: choice
+        options: [linux, linux-arm, macos, windows]
+        default: linux
+      verbose:
+        description: "run ctest with -V (prints the output of passing tests)"
+        type: boolean
+        default: false
+      compare:
+        description: "another branch or tag: the same tests are built from it too and run after this branch's on the same runner (optional)"
+        default: ""
+      packages:
+        description: "extra packages for the job: apt names on Linux, pacman names on Windows (MSYS2), e.g. libhamlib-dev (optional)"
+        default: ""
+      repeat:
+        description: "run each test up to this many times and stop at its first failure: a crash or a failure seen once in a while (Linux, Windows)"
+        default: "1"
+      perf:
+        description: "Linux: tests (space separated) to run once more each under perf record, with the hottest functions printed; name them in tests too, or they are not built (optional)"
+        default: ""
+      base:
+        description: "tests=auto: the branch this one started from (a worker's integration branch, e.g. integ-47); the change is measured from the merge base with it"
+        default: main
+      gate:
+        description: "run tools/gate/run.sh (lint, generated files, licences) before the build"
+        type: boolean
+        default: false
+      source:
+        description: "build the app from nothing as docs/BUILD.md says (no ccache, no tests) and print where the time went; cmake_args apply"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read   # the warm-up artifact of the base integration branch
+concurrency:
+  group: quick-${{ github.ref }}-${{ inputs.os }}${{ inputs.source && format('-source{0}', inputs.cmake_args) || '' }}
+  cancel-in-progress: true
+jobs:
+  source:
+    if: inputs.source && inputs.os != 'windows'
+    name: From source ${{ inputs.os }}
+    runs-on: ${{ inputs.os == 'macos' && 'macos-15' || inputs.os == 'linux-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ fromJSON(inputs.minutes || '90') }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-deps
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: tools/release/retry.sh brew install cmake ninja pkg-config hackrf soapysdr libusb ffmpeg glfw
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_CCACHE=OFF ${{ inputs.cmake_args }}
+      - name: Build
+        run: time cmake --build build > build.log 2>&1 || { grep -nE 'error|undefined|FAILED' build.log | head -40; exit 1; }
+      - name: Where the time went
+        if: always()
+        run: python3 tools/build_times.py build
+  quick:
+    if: inputs.os != 'windows' && !inputs.source
+    name: Quick ${{ inputs.os }}
+    runs-on: ${{ inputs.os == 'macos' && 'macos-15' || inputs.os == 'linux-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ fromJSON(inputs.minutes || '90') }}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
+      CCACHE_PCH_EXTSUM: "1"   # precompiled headers whose objects the cache can share (tools/ci_pch_sum.py)
+      CCACHE_COMPRESS: "true"
+      CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,include_file_ctime"
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: "${{ inputs.tests == 'auto' && '0' || '1' }}" }
+      - name: Normalise the test names (test_x, x|y and x,y all mean x y)
+        shell: bash
+        env: { RAW: "${{ inputs.tests }}" }
+        run: echo "TESTS_N=$(echo "$RAW" | tr '|,' '  ' | sed -E 's/(^| )test_/\1/g' | xargs)" >> "$GITHUB_ENV"
+      - name: Gate (tools/gate/run.sh)
+        if: inputs.gate && runner.os == 'Linux'
+        run: tools/gate/run.sh
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-deps
+        with: { extra: "${{ inputs.packages }}" }
+      # exhale (xHE-AAC encoder) for the DRM transmit test: users install it themselves (docs/CODECS.md), OnAir never ships it; built here only for the test
+      - name: exhale for drm_xhe_enc
+        if: runner.os == 'Linux' && contains(env.TESTS_N, 'drm_xhe_enc')
+        run: |
+          git clone --depth 1 https://github.com/dtseto/exhale.git "$RUNNER_TEMP/exhale" && cd "$RUNNER_TEMP/exhale" &&
+          cmake -S . -B b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON > /dev/null && cmake --build b -j 4 > /dev/null &&
+          L=$(find b -name 'libexhale*.so*' | head -1) && E=$(find b -type f -name exhale -perm -u+x | head -1) &&
+          echo "DECT2_EXHALE_LIB=$RUNNER_TEMP/exhale/$L" >> "$GITHUB_ENV" && echo "DECT2_EXHALE=$RUNNER_TEMP/exhale/$E" >> "$GITHUB_ENV" &&
+          echo "exhale library $L, program $E" || echo "exhale could not be built: the test checks the config conversion only"
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: tools/release/retry.sh brew install cmake ninja pkg-config ccache hackrf soapysdr libusb ffmpeg glfw
+      # the shared warm cache (ccache-warm.yml on main) + this branch's own delta over it (tools/ci_ccache_delta.sh): a branch never saves
+      # a whole 0.5 GB copy again, which kept pushing main's warm caches out of GitHub's 10 GB (docs/CI-FAST.md, 5.0)
+      - name: Restore ccache (main's warm-up)
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-${{ inputs.os }}-warm-main-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ inputs.os }}-warm-${{ github.ref_name }}-
+            ccache-${{ inputs.os }}-warm-main-
+      # a worker of an integration branch: that branch's warm-up artifact (ccache-warm.yml), so the build starts from its code, not main's
+      - name: The ccache of the integration branch this worker started from (base)
+        if: inputs.base != '' && inputs.base != 'main'
+        continue-on-error: true
+        env: { GH_TOKEN: "${{ github.token }}", BASE: "${{ inputs.base }}" }
+        run: |
+          R=$(gh run list -R "$GITHUB_REPOSITORY" -w ccache-warm.yml --branch "$BASE" -L 5 --json databaseId,conclusion,status --jq '[.[]|select(.status=="completed")][0].databaseId')
+          if [ -n "$R" ] && gh run download "$R" -R "$GITHUB_REPOSITORY" -n "ccache-${{ inputs.os }}" -D .ccache-base; then
+            mkdir -p .ccache && cp -an .ccache-base/. .ccache/ && rm -rf .ccache-base && echo "warm from $BASE (run $R)"
+          else echo "no warm-up artifact for $BASE yet: main's cache only"; fi
+      - name: What this branch's last run compiled (its ccache delta, a run artifact), laid over the warm cache
+        shell: bash
+        continue-on-error: true   # without it the run is slower, not wrong
+        env: { GH_TOKEN: "${{ github.token }}", BRANCH: "${{ github.ref_name }}", CCACHE_DIR: .ccache }
+        run: |
+          tools/ci_ccache_delta.sh fetch "${{ inputs.os }}" "$BRANCH" .ccache-delta.tar
+          tools/ci_ccache_delta.sh restore .ccache-delta.tar
+      - name: Configure
+        env: { EXTRA_CMAKE: "${{ inputs.cmake_args }}" }
+        run: |
+          LD=""; [ "$RUNNER_OS" = Linux ] && LD="-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $LD $EXTRA_CMAKE
+          python3 tools/ci_pch_sum.py --build-dir build --targets all
+      - name: Select the build targets of the named tests (their programs, also for tests whose program has another name)
+        if: inputs.tests != '' && inputs.tests != 'auto'
+        env: { TESTS: "${{ env.TESTS_N }}" }
+        run: python3 tools/ci_select.py --build-dir build --only "$TESTS" --out sel
+      - name: Select the tests the change can affect (tests=auto)
+        if: inputs.tests == 'auto'
+        run: |
+          BASE=$(git merge-base HEAD "origin/${{ inputs.base || 'main' }}")
+          python3 tools/ci_select.py --build-dir build --base "$BASE" --scope auto --times tools/ci_times.tsv --plat ${{ inputs.os == 'linux-arm' && 'linux' || inputs.os }} --out sel | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -q '^scope=wide' sel/summary.txt; then
+            # 5.0: shared code reached. One runner cannot run the whole wide scope in minutes, and ci.yml's ~14 jobs per worker check filled
+            # the free plan's 20 runners. A worker's check runs the cheap part of it (every test up to 5 s, ~1200 tests); the merge batch
+            # (ci.yml on the integration branch) runs the rest.
+            python3 tools/ci_select.py --build-dir build --base "$BASE" --scope wide --max-seconds 5 --times tools/ci_times.tsv --plat ${{ inputs.os == 'linux-arm' && 'linux' || inputs.os }} --out sel | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::notice::shared code reached: the tests up to 5 s of the wide scope ran here; the integration branch's ci.yml runs the rest"
+          fi
+      - name: Compile the files this branch changed first (a compile error shows in a minute, not after the whole build)
+        continue-on-error: false
+        env: { BASE: "${{ inputs.base || 'main' }}", EXTRA: "${{ inputs.targets }}" }
+        run: |
+          git fetch -q --deepen=200 origin 2>/dev/null || true
+          git fetch -q --depth=200 origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" 2>/dev/null || true
+          python3 tools/ci_compile_changed.py --build-dir build --base "origin/$BASE" --targets sel/targets.txt --extra "$EXTRA"   # changed sources + direct includers of changed headers, of the chosen tests
+      - name: Build
+        env: { TESTS: "${{ env.TESTS_N }}", EXTRA: "${{ inputs.targets }}" }
+        run: |
+          T=""; for t in $TESTS; do T="$T test_$t"; done
+          [ -f sel/targets.txt ] && T=$(tr -d "\r" < sel/targets.txt)
+          ALL=$(ninja -C build -t targets all | cut -d: -f1)
+          SEL=""; for t in $T $EXTRA; do echo "$ALL" | grep -qx "$t" && SEL="$SEL $t" || echo "note: no target $t (the test may live in a bundle; building by test name is skipped)"; done
+          [ -n "$SEL" ] || { echo "nothing to build"; exit 1; }
+          ccache -z
+          cmake --build build -j 4 --target $SEL -- -k 0   # every compile error in one round, not the first one only
+          python3 tools/build_times.py build 15 || true   # the slowest files
+      - name: ccache statistics (this build; also in the step summary)
+        if: always()
+        run: |
+          { echo "### ccache ($RUNNER_OS, ${{ inputs.os }})"; echo '```'; ccache -s; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the comparison ref
+        if: inputs.compare != ''
+        env: { TESTS: "${{ env.TESTS_N }}", CMP: "${{ inputs.compare }}", CCACHE_BASEDIR: "${{ runner.temp }}/cmp" }
+        run: |
+          git fetch --depth=1 origin "$CMP"
+          git worktree add "$RUNNER_TEMP/cmp" FETCH_HEAD
+          LD=""; [ "$RUNNER_OS" = Linux ] && LD="-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld"
+          B="$RUNNER_TEMP/cmp/build"   # inside its tree, like every other build: the same relative paths, so main's warm cache has these objects
+          cmake -S "$RUNNER_TEMP/cmp" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $LD
+          (cd "$RUNNER_TEMP/cmp" && python3 tools/ci_pch_sum.py --build-dir build --targets all) || true
+          # the programs of the tests as ctest names them: qa_sweep_05 is test_qa_sweep, fuzz_engine_modes_2 a part of another program
+          T=$(ctest --test-dir "$B" -N --show-only=json-v1 | python3 -c 'import json,os,sys; want=set(sys.argv[1:]); print(" ".join(sorted({os.path.basename(t["command"][0]) for t in json.load(sys.stdin)["tests"] if t["name"] in want and t.get("command")})))' $TESTS)
+          T="$T $(for t in $TESTS; do printf ' test_%s' "$t"; done)"   # and the plain names, for a test the ref does not have yet
+          [ -f sel/targets.txt ] && T="$T $(tr -d '\r' < sel/targets.txt | tr '\n' ' ')"   # and what this branch's build of them needed (helper programs)
+          ALL=$(ninja -C "$B" -t targets all | cut -d: -f1)
+          SEL=""; for t in $T; do echo "$ALL" | grep -qx "$t" && SEL="$SEL $t"; done
+          if [ -n "$SEL" ]; then cmake --build "$B" -j 4 --target $SEL; else echo "::warning::compare: no program of these tests in $CMP"; fi
+      - name: Collect this branch's ccache delta
+        id: dl
+        if: always()
+        shell: bash
+        env: { CCACHE_DIR: .ccache }
+        run: tools/ci_ccache_delta.sh collect .ccache-delta.tar
+      - name: Hand the delta to this branch's next run (also after compile errors and when a newer run cancels this one)
+        uses: actions/upload-artifact@v7
+        if: always() && steps.dl.outputs.files != ''
+        with: { name: "ccache-delta-${{ inputs.os }}", path: .ccache-delta.tar, retention-days: 3, compression-level: 0, include-hidden-files: true, overwrite: true }
+      - name: Test
+        if: inputs.tests != ''
+        env: { TESTS: "${{ env.TESTS_N }}", TEST_ENV: "${{ inputs.env }}", TEST_TIMEOUT: "${{ inputs.timeout }}", VERBOSE: "${{ inputs.verbose }}", REPEAT: "${{ inputs.repeat }}", CMP: "${{ inputs.compare }}" }
+        run: |
+          for kv in $(echo "$TEST_ENV" | tr ';' ' '); do export "$kv"; echo "env: $kv"; done   # NAME=value pairs, separated by spaces or semicolons
+          R=$(echo $TESTS | tr ' ' '\n' | sed 's/.*/^&$/' | paste -sd'|' -)
+          V=""; [ "$VERBOSE" = true ] && { V="-V"; lscpu 2>/dev/null | head -20 || sysctl -n machdep.cpu.brand_string; }
+          if [ "$RUNNER_OS" = Linux ]; then   # a core file for every crash, a test's child processes included (read by the next step)
+            mkdir -p "$RUNNER_TEMP/cores"; sudo sysctl -q -w kernel.core_pattern="$RUNNER_TEMP/cores/core.%e.%p" || true; ulimit -c unlimited || true
+          fi
+          if [ "$TESTS" = auto ]; then   # the selection: the ordinary tests, then the timing tests two at a time, a failure retried once
+            rc=0; ctest --test-dir build -j 4 -R "$(cat sel/fast.regex)" --output-on-failure --timeout "$TEST_TIMEOUT" $V || rc=$?
+            ctest --test-dir build -j 2 -R "$(cat sel/timing.regex)" --no-tests=ignore --repeat until-pass:2 --output-on-failure --timeout "$TEST_TIMEOUT" $V || rc=$?
+            exit $rc
+          fi
+          rc=0; ctest --test-dir build -j 4 -R "$R" --repeat "until-fail:${REPEAT:-1}" --output-on-failure --timeout "$TEST_TIMEOUT" $V || rc=$?
+          if [ $rc -ne 0 ] && [ -f build/Testing/Temporary/LastTestsFailed.log ]; then   # re-run only these (the warm cache rebuilds just what changed)
+            F=$(cut -d: -f2 build/Testing/Temporary/LastTestsFailed.log | xargs)
+            { echo "### Failed: $F"; echo '```'; echo "gh workflow run quick.yml -R $GITHUB_REPOSITORY --ref $GITHUB_REF_NAME -f os=${{ inputs.os }} -f tests=\"$F\""; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -d "$RUNNER_TEMP/cmp/build" ]; then echo "===== the same tests from $CMP ====="; ctest --test-dir "$RUNNER_TEMP/cmp/build" -j 4 -R "$R" --output-on-failure --timeout "$TEST_TIMEOUT" $V || true; fi
+          exit $rc
+      - name: Stacks of the crashes (core files)
+        if: failure() && runner.os == 'Linux'
+        run: |
+          ls "$RUNNER_TEMP"/cores/core.* > /dev/null 2>&1 || { echo "no core files"; exit 0; }
+          command -v gdb > /dev/null || sudo apt-get install -y -o Acquire::Retries=5 gdb > /dev/null
+          for c in $(ls -t "$RUNNER_TEMP"/cores/core.* | head -n 6); do   # the newest 6
+            exe=$(gdb -batch -c "$c" 2>/dev/null | sed -n "s/^Core was generated by \`\([^ ']*\).*/\1/p" | head -n 1)
+            [ -x "$exe" ] || exe=$(find build -maxdepth 2 -type f -name "$(basename "$c" | cut -d. -f2)*" -perm -u+x | head -n 1)
+            echo "===== $c ($exe) ====="
+            echo "--- the thread that crashed"; gdb -batch -ex "bt 40" "$exe" "$c" 2>/dev/null | grep -E '^(#|Program terminated)'
+            echo "--- every thread"; gdb -batch -ex "thread apply all bt 8" "$exe" "$c" 2>/dev/null | grep -E '^(#[0-9] .* in [a-z_]*[A-Z:]|Thread)' | head -n 200
+          done
+      - name: Upload SNR threshold CSV
+        if: always() && inputs.os != 'windows'
+        uses: actions/upload-artifact@v7
+        with: { name: "snr-threshold", path: "build/snr-out/*.csv\nbuild/snr-out/*.jsonl", if-no-files-found: ignore }
+      - name: Figures printed by passing tests (load tools)
+        if: always()
+        run: grep -h -B3 -A10 'CPU %' build/Testing/Temporary/LastTest.log 2>/dev/null || true
+      - name: Profile
+        if: always() && inputs.perf != '' && runner.os == 'Linux'
+        env: { PERFT: "${{ inputs.perf }}", TEST_ENV: "${{ inputs.env }}" }
+        run: |
+          for kv in $(echo "$TEST_ENV" | tr ';' ' '); do export "$kv"; done
+          sudo apt-get install -y -o Acquire::Retries=5 linux-tools-common "linux-tools-$(uname -r)" || sudo apt-get install -y linux-tools-azure || true
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          # each named test through ctest (its arguments and environment as in CI; perf follows the child processes), top 20 functions each
+          for T in $PERFT; do
+            echo "===== $T ====="
+            perf record -F 999 -o "perf-$T.data" -- ctest --test-dir build -R "^$T\$" > /dev/null 2>&1 || true
+            perf report -i "perf-$T.data" --stdio --no-children --percent-limit 0.5 --sort dso,symbol 2>/dev/null | grep -vE "^$|^#" | head -20 || true
+          done
+  quick-windows:
+    if: inputs.os == 'windows' && !inputs.source
+    name: Quick windows
+    runs-on: windows-2022
+    timeout-minutes: ${{ fromJSON(inputs.minutes || '90') }}
+    defaults: { run: { shell: 'msys2 {0}' } }
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
+      CCACHE_COMPRESS: "true"
+      CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,include_file_ctime"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git python mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ccache mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-lld
+            mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-hackrf mingw-w64-ucrt-x86_64-soapysdr mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-python
+      - name: Normalise the test names (test_x, x|y and x,y all mean x y)
+        shell: bash
+        env: { RAW: "${{ inputs.tests }}" }
+        run: echo "TESTS_N=$(echo "$RAW" | tr '|,' '  ' | sed -E 's/(^| )test_/\1/g' | xargs)" >> "$GITHUB_ENV"
+      - name: Extra packages
+        if: inputs.packages != ''
+        env: { PKGS: "${{ inputs.packages }}" }
+        run: pacman -S --noconfirm --needed $PKGS
+      - name: Restore ccache (main's warm-up)
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-windows-warm-main-${{ github.run_id }}
+          restore-keys: |
+            ccache-windows-warm-${{ github.ref_name }}-
+            ccache-windows-warm-main-
+      - name: What this branch's last run compiled (its ccache delta, a run artifact), laid over the warm cache
+        shell: bash
+        continue-on-error: true   # without it the run is slower, not wrong
+        env: { GH_TOKEN: "${{ github.token }}", BRANCH: "${{ github.ref_name }}", CCACHE_DIR: .ccache }
+        run: |
+          tools/ci_ccache_delta.sh fetch "${{ inputs.os }}" "$BRANCH" .ccache-delta.tar
+          tools/ci_ccache_delta.sh restore .ccache-delta.tar
+      - name: Configure and build
+        env: { TESTS: "${{ env.TESTS_N }}", EXTRA: "${{ inputs.targets }}", EXTRA_CMAKE: "${{ inputs.cmake_args }}" }
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld $EXTRA_CMAKE
+          python3 tools/ci_pch_sum.py --build-dir build --targets all
+          ALL=$(ninja -C build -t targets all | cut -d: -f1)
+          # the named tests' programs (also tests whose program has another name, e.g. custom_bandwidth_all_3 -> test_custom_bandwidth_all)
+          SEL=""; if [ -n "$TESTS" ]; then python tools/ci_select.py --build-dir build --only "$TESTS" --out sel > /dev/null && SEL=$(tr -d "\r" < sel/targets.txt | tr '\n' ' '); fi
+          [ -n "$SEL" ] || for t in $TESTS; do SEL="$SEL test_$t"; done
+          SEL="$SEL $EXTRA"
+          KEEP=""; for t in $SEL; do m=$(echo "$ALL" | grep -xE "${t%.exe}(\.exe)?" | head -n 1); if [ -n "$m" ]; then KEEP="$KEEP $m"; else echo "note: no target $t on Windows, skipped"; fi; done
+          [ -n "$KEEP" ] || { echo "nothing to build"; exit 1; }
+          ccache -z
+          cmake --build build -j 4 --target $KEEP -- -k 0
+          python3 tools/build_times.py build 12 || true
+      - name: ccache statistics (this build; also in the step summary)
+        if: always()
+        run: |
+          { echo "### ccache ($RUNNER_OS, ${{ inputs.os }})"; echo '```'; ccache -s; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Collect this branch's ccache delta
+        id: dl
+        if: always()
+        shell: bash
+        env: { CCACHE_DIR: .ccache }
+        run: tools/ci_ccache_delta.sh collect .ccache-delta.tar
+      - name: Hand the delta to this branch's next run (also after compile errors and when a newer run cancels this one)
+        uses: actions/upload-artifact@v7
+        if: always() && steps.dl.outputs.files != ''
+        with: { name: "ccache-delta-${{ inputs.os }}", path: .ccache-delta.tar, retention-days: 3, compression-level: 0, include-hidden-files: true, overwrite: true }
+      - name: Create /tmp for the native tests
+        run: mkdir -p /d/tmp /c/tmp
+      - name: Test
+        env: { TESTS: "${{ env.TESTS_N }}", TEST_ENV: "${{ inputs.env }}", TEST_TIMEOUT: "${{ inputs.timeout }}", VERBOSE: "${{ inputs.verbose }}", REPEAT: "${{ inputs.repeat }}" }
+        run: |
+          for kv in $(echo "$TEST_ENV" | tr ';' ' '); do export "$kv"; echo "env: $kv"; done
+          R=$(echo $TESTS | tr ' ' '\n' | sed 's/.*/^&$/' | paste -sd'|' -)
+          V=""; [ "$VERBOSE" = true ] && V="-V"
+          ctest --test-dir build -j 4 -R "$R" --repeat "until-fail:${REPEAT:-1}" --output-on-failure --timeout "$TEST_TIMEOUT" $V   # 4 cores, as ci.yml's Windows shards
+      - name: Stacks of the crashed tests (gdb)
+        if: failure()
+        run: tools/ci_crash_stacks.sh build

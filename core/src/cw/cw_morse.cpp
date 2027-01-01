@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// CW (Morse) code table, callsign pattern and timing decoder (see cw_morse.h).
+#include "dect2/cw/cw_morse.h"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <regex>
+
+namespace dect2 {
+namespace cw {
+
+namespace {
+struct Sym { const char* code; const char* text; };
+// ITU-R M.1677-1, and the prosigns as operators send them (a prosign is shown, not the character that shares its code)
+const Sym kTable[] = {
+    {".-", "A"}, {"-...", "B"}, {"-.-.", "C"}, {"-..", "D"}, {".", "E"}, {"..-.", "F"}, {"--.", "G"}, {"....", "H"}, {"..", "I"},
+    {".---", "J"}, {"-.-", "K"}, {".-..", "L"}, {"--", "M"}, {"-.", "N"}, {"---", "O"}, {".--.", "P"}, {"--.-", "Q"}, {".-.", "R"},
+    {"...", "S"}, {"-", "T"}, {"..-", "U"}, {"...-", "V"}, {".--", "W"}, {"-..-", "X"}, {"-.--", "Y"}, {"--..", "Z"},
+    {"-----", "0"}, {".----", "1"}, {"..---", "2"}, {"...--", "3"}, {"....-", "4"}, {".....", "5"}, {"-....", "6"}, {"--...", "7"},
+    {"---..", "8"}, {"----.", "9"},
+    {".-.-.-", "."}, {"--..--", ","}, {"..--..", "?"}, {"-..-.", "/"}, {".----.", "'"}, {"-.-.--", "!"}, {"-.--.-", ")"},
+    {"---...", ":"}, {"-.-.-.", ";"}, {"-....-", "-"}, {"..--.-", "_"}, {".-..-.", "\""}, {"...-..-", "$"}, {".--.-.", "@"},
+    {".-.-.", "<AR>"}, {"...-.-", "<SK>"}, {"-...-", "<BT>"}, {"-.--.", "<KN>"}, {".-...", "<AS>"}, {"........", "<HH>"},
+    {"...---...", "<SOS>"}, {"-.-.-", "<KA>"}, {"...-.", "<VE>"},
+    // the ITU-R M.1677-1 extension letters in use for European languages (a and a-grave share the code of a-acute and a-ring; o-stroke that of o-umlaut)
+    {".-.-", "\xC3\xA4"}, {".--.-", "\xC3\xA1"}, {"..-..", "\xC3\xA9"}, {"--.--", "\xC3\xB1"}, {"---.", "\xC3\xB6"}, {"..--", "\xC3\xBC"},
+    {"----", "ch"},
+    // Checked against Wikipedia "Morse code" (A-umlaut .-.-, A-ring/A-grave .--.-, E-acute ..-.., N-tilde --.--, O-umlaut ---., U-umlaut ..--, CH ----) and
+    // "Prosigns for Morse code" (BK -...-.-, CL -.-..-..). The inverted exclamation mark is not in ITU-R M.1677-1; its code is an unofficial one, not verified from a public source.
+    // punctuation and prosigns in common use that the list above lacks
+    {"--...-", "\xC2\xA1"}, {"-...-.-", "<BK>"}, {"-.-..-..", "<CL>"},
+};
+
+// Greek, Cyrillic and Wabun tables checked against Wikipedia "Morse code for non-Latin alphabets" and "Wabun code" (numbers only). The Russian standard has no hard sign;
+// it is sent with the soft-sign code, so the --.-- used here for it is an extra, not a standard value.
+// the national sets: a letter code that differs from the Latin one. Figures, punctuation and prosigns stay those of the Latin table.
+const Sym kCyrillic[] = {
+    {".-", "\xD0\xB0"}, {"-...", "\xD0\xB1"}, {".--", "\xD0\xB2"}, {"--.", "\xD0\xB3"}, {"-..", "\xD0\xB4"}, {".", "\xD0\xB5"},
+    {"...-", "\xD0\xB6"}, {"--..", "\xD0\xB7"}, {"..", "\xD0\xB8"}, {".---", "\xD0\xB9"}, {"-.-", "\xD0\xBA"}, {".-..", "\xD0\xBB"},
+    {"--", "\xD0\xBC"}, {"-.", "\xD0\xBD"}, {"---", "\xD0\xBE"}, {".--.", "\xD0\xBF"}, {".-.", "\xD1\x80"}, {"...", "\xD1\x81"},
+    {"-", "\xD1\x82"}, {"..-", "\xD1\x83"}, {"..-.", "\xD1\x84"}, {"....", "\xD1\x85"}, {"-.-.", "\xD1\x86"}, {"---.", "\xD1\x87"},
+    {"----", "\xD1\x88"}, {"--.-", "\xD1\x89"}, {"--.--", "\xD1\x8A"}, {"-..-", "\xD1\x8C"}, {"-.--", "\xD1\x8B"}, {"..-..", "\xD1\x8D"},
+    {"..--", "\xD1\x8E"}, {".-.-", "\xD1\x8F"},
+};
+const Sym kGreek[] = {
+    {".-", "\xCE\xB1"}, {"-...", "\xCE\xB2"}, {"--.", "\xCE\xB3"}, {"-..", "\xCE\xB4"}, {".", "\xCE\xB5"}, {"--..", "\xCE\xB6"},
+    {"....", "\xCE\xB7"}, {"-.-.", "\xCE\xB8"}, {"..", "\xCE\xB9"}, {"-.-", "\xCE\xBA"}, {".-..", "\xCE\xBB"}, {"--", "\xCE\xBC"},
+    {"-.", "\xCE\xBD"}, {"-..-", "\xCE\xBE"}, {"---", "\xCE\xBF"}, {".--.", "\xCF\x80"}, {".-.", "\xCF\x81"}, {"...", "\xCF\x83"},
+    {"-", "\xCF\x84"}, {"-.--", "\xCF\x85"}, {"..-.", "\xCF\x86"}, {"----", "\xCF\x87"}, {"--.-", "\xCF\x88"}, {".--", "\xCF\x89"},
+};
+// Wabun (Japanese kana); ".." is the dakuten and "..--." the handakuten
+const Sym kWabun[] = {
+    {".-", "\xE3\x82\xA4"}, {".-.-", "\xE3\x83\xAD"}, {"-...", "\xE3\x83\x8F"}, {"-.-.", "\xE3\x83\x8B"}, {"-..", "\xE3\x83\x9B"},
+    {".", "\xE3\x83\x98"}, {"..-..", "\xE3\x83\x88"}, {"..-.", "\xE3\x83\x81"}, {"--.", "\xE3\x83\xAA"}, {"....", "\xE3\x83\x8C"},
+    {"-.--.", "\xE3\x83\xAB"}, {".---", "\xE3\x83\xB2"}, {"-.-", "\xE3\x83\xAF"}, {".-..", "\xE3\x82\xAB"}, {"--", "\xE3\x83\xA8"},
+    {"-.", "\xE3\x82\xBF"}, {"---", "\xE3\x83\xAC"}, {"---.", "\xE3\x82\xBD"}, {".--.", "\xE3\x83\x84"}, {"--.-", "\xE3\x83\x8D"},
+    {".-.", "\xE3\x83\x8A"}, {"...", "\xE3\x83\xA9"}, {"-", "\xE3\x83\xA0"}, {"..-", "\xE3\x82\xA6"}, {".-..-", "\xE3\x83\xB0"},
+    {"..--", "\xE3\x83\x8E"}, {".-...", "\xE3\x82\xAA"}, {"...-", "\xE3\x82\xAF"}, {".--", "\xE3\x83\xA4"}, {"-..-", "\xE3\x83\x9E"},
+    {"-.--", "\xE3\x82\xB1"}, {"--..", "\xE3\x83\x95"}, {"----", "\xE3\x82\xB3"}, {"-.---", "\xE3\x82\xA8"}, {".-.--", "\xE3\x83\x86"},
+    {"--.--", "\xE3\x82\xA2"}, {"-.-.-", "\xE3\x82\xB5"}, {"-.-..", "\xE3\x82\xAD"}, {"-..--", "\xE3\x83\xA6"}, {"-...-", "\xE3\x83\xA1"},
+    {"..-.-", "\xE3\x83\x9F"}, {"--.-.", "\xE3\x82\xB7"}, {".--..", "\xE3\x83\xB1"}, {"--..-", "\xE3\x83\x92"}, {"-..-.", "\xE3\x83\xA2"},
+    {".---.", "\xE3\x82\xBB"}, {"---.-", "\xE3\x82\xB9"}, {".-.-.", "\xE3\x83\xB3"}, {"..", "\xE3\x82\x9B"}, {"..--.", "\xE3\x82\x9C"},
+    {".--.-", "\xE3\x83\xBC"},
+};
+
+template <size_t N> const char* findIn(const Sym (&t)[N], const std::string& code) {
+    for (const Sym& s : t) if (code == s.code) return s.text;
+    return nullptr;
+}
+} // namespace
+
+const char* decodeSymbol(const std::string& code, Charset cs) {
+    const char* t = nullptr;
+    if (cs == Charset::Cyrillic) t = findIn(kCyrillic, code);
+    else if (cs == Charset::Greek) t = findIn(kGreek, code);
+    else if (cs == Charset::Wabun) t = findIn(kWabun, code);
+    if (t) return t;
+    return findIn(kTable, code);
+}
+
+const char* decodeSymbol(const std::string& code) { return decodeSymbol(code, Charset::Latin); }
+
+std::string encodeSymbol(const std::string& tok) {
+    std::string t = tok;
+    for (char& c : t) c = (char)std::toupper((unsigned char)c);
+    if (t == "+") t = "<AR>";
+    if (t == "=") t = "<BT>";
+    if (t == "(") t = "<KN>";
+    if (t == "&") t = "<AS>";
+    for (const Sym& s : kTable) if (t == s.text) return s.code;
+    return "";
+}
+
+std::vector<std::string> tokenize(const std::string& text) {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < text.size(); i++) {
+        const char c = text[i];
+        if (c == ' ' || c == '\n' || c == '\t') { if (!out.empty() && out.back() != " ") out.push_back(" "); continue; }
+        if (c == '<') {
+            const size_t e = text.find('>', i);
+            if (e != std::string::npos) { std::string t = text.substr(i, e - i + 1); for (char& ch : t) ch = (char)std::toupper((unsigned char)ch); out.push_back(t); i = e; continue; }
+        }
+        out.push_back(std::string(1, (char)std::toupper((unsigned char)c)));
+    }
+    return out;
+}
+
+bool isCallsign(const std::string& word) {
+    // prefix (one or two letters, a figure and a letter, or a letter and a figure), one or two figures, a suffix of one to four letters;
+    // an optional portable / prefix part after a "/"
+    static const std::regex re("^(?:[A-Z0-9]{1,4}/)?(?:[A-Z]{1,2}|[0-9][A-Z]|[A-Z][0-9])[0-9]{1,2}[A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$");
+    if (word.size() < 3 || word.size() > 14) return false;
+    return std::regex_match(word, re);
+}
+
+std::vector<std::string> callsigns(const std::string& text) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && text[i] == ' ') i++;
+        size_t e = i;
+        while (e < text.size() && text[e] != ' ') e++;
+        if (e > i) {
+            const std::string w = text.substr(i, e - i);
+            if (isCallsign(w) && std::find(out.begin(), out.end(), w) == out.end()) out.push_back(w);
+        }
+        i = e;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- timing
+
+void Timing::reset() { *this = Timing(); }
+
+void Timing::mark(double ms) { push(true, ms); }
+void Timing::space(double ms) { push(false, ms); }
+
+void Timing::push(bool on, double ms) {
+    if (ms <= 0) return;
+    if (!locked()) {
+        if (backlog_.size() > 400) backlog_.erase(backlog_.begin(), backlog_.begin() + 100);
+        backlog_.push_back({on, ms});
+        if (on && ms >= minMarkMs()) { marks_.push_back(ms); if (marks_.size() > 40) marks_.erase(marks_.begin()); }
+        estimate();
+        if (locked()) replay();
+        return;
+    }
+    if (on) { cur_.push_back({true, ms}); charOpen_ = true; if (cur_.size() >= 15) resync(); return; }
+    if (ms < 2 * dot_) { if (charOpen_) cur_.push_back({false, ms}); return; }
+    if (charOpen_) endChar();
+    const double wordThr = wordThresholdMs();
+    if (ms < 120 * dot_) { gaps_.push_back(ms); if (gaps_.size() > 40) gaps_.erase(gaps_.begin()); gapClusters(); }
+    if (ms >= wordThr) wordSpace();
+}
+
+// the gap between characters: most key-ups of two dots and more end a character (a word has several), so a low percentile of them is
+// the character gap; Farnsworth spacing stretches it and the word gap alike (7 / 3 of it), long pauses do not move it
+void Timing::gapClusters() {
+    if (gaps_.size() < 6) return;
+    std::vector<double> g = gaps_;
+    std::sort(g.begin(), g.end());
+    charGap_ = g[g.size() * 3 / 10];
+}
+
+double Timing::wordThresholdMs() const {
+    if (dot_ <= 0) return 0;
+    if (minWordDots > 0) return minWordDots * dot_;
+    if (charGap_ < 1.8 * dot_ || charGap_ > 60 * dot_) return 5.0 * dot_;   // not known, or from another speed
+    return std::max(4.2 * dot_, 1.67 * charGap_);
+}
+
+void Timing::idle(double ms) {
+    if (!locked()) return;
+    if (charOpen_ && ms >= 2 * dot_) endChar();
+    if (!spaced_ && ms >= wordThresholdMs()) wordSpace();
+}
+
+void Timing::wordSpace() {
+    if (!spaced_) out_ += ' ';
+    spaced_ = true;
+}
+
+void Timing::endChar() {
+    charOpen_ = false;
+    std::vector<Ev> e;
+    e.swap(cur_);
+    while (!e.empty() && !e.back().on) e.pop_back();
+    const double g = 0.35 * dot_;
+    // drop-outs inside a mark: mark + short space + mark -> one mark
+    for (size_t i = 1; i + 1 < e.size();) {
+        if (!e[i].on && e[i].ms < g && e[i - 1].on && e[i + 1].on) { e[i - 1].ms += e[i].ms + e[i + 1].ms; e.erase(e.begin() + (long)i, e.begin() + (long)i + 2); }
+        else i++;
+    }
+    // spikes: a short mark is part of the gap around it
+    for (size_t i = 0; i < e.size();) {
+        if (e[i].on && e[i].ms < g) {
+            if (i > 0 && i + 1 < e.size()) { e[i - 1].ms += e[i].ms + e[i + 1].ms; e.erase(e.begin() + (long)i, e.begin() + (long)i + 2); }
+            else if (i + 1 < e.size()) e.erase(e.begin(), e.begin() + 2);
+            else { e.erase(e.begin() + (long)i); if (i > 0) e.erase(e.begin() + (long)i - 1); }
+        } else i++;
+    }
+    std::string code;
+    const double thr = dash_ > 0 ? 0.5 * (dot_ + dash_) : 2 * dot_;
+    for (const Ev& v : e) {
+        if (!v.on) continue;
+        code += v.ms < thr ? '.' : '-';
+        if (minDotMs <= 24 || v.ms >= minMarkMs()) marks_.push_back(v.ms);
+    }
+    while (marks_.size() > 30) marks_.erase(marks_.begin());
+    if (code.empty()) return;
+    estimate();
+    const char* t = code.size() <= 9 ? decodeSymbol(code, charset) : nullptr;
+    if (t) out_ += t; else { out_ += '*'; unknown_++; }
+    chars_++;
+    spaced_ = false;
+}
+
+// dots and dashes from the last marks: a 2-means on their lengths
+void Timing::estimate() {
+    if (marks_.size() < 4) return;
+    std::vector<double> m = marks_;
+    std::sort(m.begin(), m.end());
+    double c1 = seedExtremes ? m.front() : m[m.size() / 4], c2 = seedExtremes ? m.back() : m[m.size() * 9 / 10];
+    size_t n1 = 0, n2 = 0;
+    for (int it = 0; it < 12; it++) {
+        double s1 = 0, s2 = 0; n1 = n2 = 0;
+        const double mid = 0.5 * (c1 + c2);
+        for (double v : m) { if (v < mid) { s1 += v; n1++; } else { s2 += v; n2++; } }
+        if (n1) c1 = s1 / n1;
+        if (n2) c2 = s2 / n2;
+    }
+    auto clampDot = [this](double d) { return std::max(minDotMs, std::min(240.0, d)); };   // down to 5 WPM
+    const double was = dot_;
+    auto changed = [&]() { if (was > 0 && std::fabs(dot_ - was) > 0.3 * was) { gaps_.clear(); charGap_ = 0; } };
+    if (n1 && n2 && c2 / c1 >= 2.0) {
+        dot_ = clampDot(c1);
+        changed();
+        dash_ = std::max(2.0 * dot_, c2);
+        return;
+    }
+    double mean = 0;
+    for (double v : m) mean += v;
+    mean /= (double)m.size();
+    if (locked()) {   // one kind of element only: a big change of speed is taken from it
+        if (mean < 0.6 * dot_) { dot_ = clampDot(mean); dash_ = 3 * dot_; changed(); }
+        else if (dash_ > 0 && mean > 1.5 * dash_) { dot_ = clampDot(mean / 3); dash_ = 3 * dot_; changed(); }
+        return;
+    }
+    if (marks_.size() < 8) return;
+    // still no dashes and dots apart: the gaps inside the characters are one dot long
+    std::vector<double> sp;
+    for (const Ev& v : backlog_) if (!v.on && v.ms >= 10) sp.push_back(v.ms);
+    if (sp.size() < 6) return;
+    std::sort(sp.begin(), sp.end());
+    const double unit = sp[sp.size() / 5];
+    if (mean / unit < 1.6) dot_ = clampDot(mean);
+    else if (mean / unit > 2.2) dot_ = clampDot(mean / 3);
+    else return;
+    dash_ = 3 * dot_;
+}
+
+// a character far too long: the speed went up (the gaps inside it are the new character gaps). Its own marks give the new speed.
+void Timing::resync() {
+    if (replaying_) return;
+    std::vector<double> mk;
+    for (const Ev& v : cur_) if (v.on && v.ms >= minMarkMs()) mk.push_back(v.ms);
+    const double was = dot_;
+    const double wasDash = dash_;
+    const std::vector<double> keep = marks_;
+    marks_ = mk;
+    estimate();
+    if (std::fabs(dot_ - was) < 0.2 * was) { marks_ = keep; dot_ = was; dash_ = wasDash; return; }
+    std::vector<Ev> e;
+    e.swap(cur_);
+    charOpen_ = false;
+    replaying_ = true;
+    for (const Ev& v : e) push(v.on, v.ms);
+    replaying_ = false;
+}
+
+void Timing::replay() {
+    if (replaying_) return;
+    std::vector<Ev> b;
+    b.swap(backlog_);
+    marks_.clear();
+    replaying_ = true;
+    for (const Ev& v : b) push(v.on, v.ms);
+    replaying_ = false;
+}
+
+void Keyer::sample(bool raw, Timing& tm_) {
+    const int g = tm_.locked() ? std::max(3, std::min(25, (int)std::lround(0.33 * tm_.dotMs()))) : 6;
+    cnt_ = raw != key_ ? cnt_ + 1 : 0;
+    run_++;
+    if (cnt_ >= g) {
+        const int d = run_ - cnt_;
+        if (key_) tm_.mark(d); else if (started_) tm_.space(d);
+        started_ = true;
+        key_ = raw;
+        run_ = cnt_;
+        cnt_ = 0;
+    }
+    if (!key_ && started_ && run_ % 10 == 0) tm_.idle(run_);
+}
+
+std::string Timing::take() {
+    std::string s;
+    s.swap(out_);
+    return s;
+}
+
+} // namespace cw
+} // namespace dect2

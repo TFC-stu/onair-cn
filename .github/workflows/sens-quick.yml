@@ -1,0 +1,111 @@
+# Sensitivity / lock-time sweep on the free runners (docs/SENSITIVITY.md). By hand only: Actions tab > Sensitivity sweep > Run workflow.
+# Builds sens_sweep alone (no app), runs it for the modes you name and compares with tests/sens/baseline/. The JSON results are the artifact.
+name: Sensitivity sweep
+
+on:
+  # Pushing the branch sens-baseline-run-030 runs the full sweep of every mode (8 trials a point) and builds the baseline file (artifact sens-merged);
+  # this exists because a workflow can only be dispatched by hand once it is on the default branch.
+  push:
+    branches: ['sens-baseline-run-030']
+  workflow_dispatch:
+    inputs:
+      modes:
+        description: 'Mode regex (sens_sweep --list shows the ids), e.g. "dab|fm" or ".*" for all'
+        default: 'dvbt|dab|fm'
+      tier:
+        description: 'quick (4 trials, 2 dB steps, 4 scenarios) or full (12 trials, 1 dB steps, every scenario)'
+        type: choice
+        options: [quick, full]
+        default: quick
+      scenarios:
+        description: 'Scenario regex (awgn cfo2ppm cfo20ppm offcentre sro50ppm echo tu6 rician phasenoise combined)'
+        default: '.*'
+      trials:
+        description: 'Trials per point (0 = the tier default)'
+        default: '0'
+      adsb_fix:
+        description: 'ADS-B error correction for the sweep (empty: the receiver default; 0-3, test only)'
+        default: ''
+      update_baseline:
+        description: 'Write the result into tests/sens/baseline/sens-baseline.json (uploaded as an artifact; commit it by hand)'
+        type: boolean
+        default: false
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_COMPILERCHECK: content   # as the warm-up: part of the hash
+  CCACHE_PCH_EXTSUM: "1"   # precompiled headers whose objects the cache can share (Linux; tools/ci_pch_sum.py)
+  CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,include_file_ctime"
+  CCACHE_MAXSIZE: 1G
+  CCACHE_COMPRESS: "true"
+
+jobs:
+  sens:
+    name: sens_sweep (${{ inputs.tier || 'full' }}, ${{ inputs.modes || 'all' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config ccache libhackrf-dev libsoapysdr-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+      - uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-sens-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-sens-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
+            ccache-sens-
+            ccache-linux-warm-${{ github.ref_name }}-
+            ccache-linux-warm-main-
+      - name: Build sens_sweep
+        env: { MODES: "${{ inputs.modes || '.*' }}" }
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=OFF -DDECT2_BUILD_TESTS=ON -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          python3 tools/ci_pch_sum.py --build-dir build --targets all
+          case "$MODES" in qa:*) cmake --build build --target test_qa_sweep -j 4 ;; *) cmake --build build --target sens_sweep -j 4 ;; esac
+      - name: Save ccache (main only; branches restore main's, docs/CI-FAST.md "Cache budget")
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-sens-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+      # modes "qa:REGEX" or "qa:REGEX@k/N": every engine mode through the QA sweep's generator and Engine stages (tools/sens/qa_sens.py,
+      # docs/SENSITIVITY-4.1-ALL.md) instead of sens_sweep; trials 0 = 2 a point; @k/N runs one shard of the matching modes
+      - name: Sweep (QA stages, every engine mode)
+        if: startsWith(inputs.modes, 'qa:')
+        env: { MODES: "${{ inputs.modes }}", TRIALS: "${{ inputs.trials }}" }
+        run: |
+          spec="${MODES#qa:}"; re="${spec%@*}"; shard="1/1"; case "$spec" in *@*) shard="${spec##*@}" ;; esac
+          t="$TRIALS"; [ "$t" = 0 ] || [ -z "$t" ] && t=2
+          mkdir -p sens-out
+          python3 tools/sens/qa_sens.py --bin build/test_qa_sweep --out sens-out --re "$re" --shard "$shard" --trials "$t" --jobs 3 --budget-min 290 | tee sens-out.txt
+      - name: Sweep
+        if: ${{ !startsWith(inputs.modes, 'qa:') }}
+        env: { ADSB_FIX: "${{ inputs.adsb_fix }}" }
+        run: |
+          if [ -n "$ADSB_FIX" ]; then export DECT2_SENS_ADSB_FIX="$ADSB_FIX"; fi
+          args=(--${{ inputs.tier || 'full' }} --mode '${{ inputs.modes || '.*' }}' --scenario '${{ inputs.scenarios || '.*' }}' --out sens-out)
+          trials='${{ inputs.trials || '8' }}'
+          if [ "$trials" != '0' ]; then args+=(--trials "$trials"); fi
+          ./build/sens_sweep "${args[@]}" | tee sens-out.txt
+      - name: Compare with the baseline
+        if: ${{ !startsWith(inputs.modes, 'qa:') }}
+        continue-on-error: true
+        run: |
+          if [ -f tests/sens/baseline/sens-baseline.json ]; then python3 tools/sens/compare.py tests/sens/baseline/sens-baseline.json sens-out/sens-baseline.json | tee -a sens-out.txt; fi
+      - name: Merge into the baseline file
+        if: ${{ inputs.update_baseline || github.event_name == 'push' }}
+        run: |
+          mkdir -p sens-merged
+          cp tests/sens/baseline/sens-baseline.json sens-merged/ 2>/dev/null || true
+          python3 tools/sens/compare.py --merge sens-merged/sens-baseline.json sens-out/sens-baseline.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sens-results
+          path: |
+            sens-out/
+            sens-out.txt
+            sens-merged/

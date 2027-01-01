@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// RSPduo regression through the public IqSource interface and a strict vendor-library fake.
+// Runs on Windows, Linux and macOS; never opens a real radio.
+#include "../../core/src/source/native_common.h"
+#include <filesystem>
+#include <iostream>
+using namespace dect2;
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::cerr << "FAIL line " << __LINE__ << ": " #c << '\n'; ++failures; } } while (0)
+
+static bool samples(IqRing& ring) {
+    std::vector<cf32> b(65536);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < end) {
+        const auto n = ring.read(b.data(), b.size());
+        if (n) {
+            for (size_t i = 0; i < n; ++i)
+                if (std::abs(b[i] - cf32(0.5f, -0.25f)) > 1e-6f) return false;
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
+// the frequency and the rms amplitude of what the source delivers (a tone), at the rate it runs at; what an earlier setting left is skipped
+static double toneHz(IqRing& ring, double rate, double& amp) {
+    std::vector<cf32> buf(1 << 14), got;
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    while (ring.read(buf.data(), buf.size())) {}
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+    while (std::chrono::steady_clock::now() < end && got.size() < 8192) {
+        const size_t n = ring.read(buf.data(), std::min(buf.size(), (size_t)8192 - got.size()));
+        got.insert(got.end(), buf.begin(), buf.begin() + (long)n);
+        if (!n) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    amp = 0;
+    if (got.size() < 1024) return -1e300;
+    std::complex<double> a = 0;
+    double p = 0;
+    for (size_t i = 0; i + 1 < got.size(); i++) { a += std::complex<double>(got[i + 1]) * std::conj(std::complex<double>(got[i])); p += std::norm(std::complex<double>(got[i])); }
+    amp = std::sqrt(p / (double)(got.size() - 1));
+    return std::arg(a) * rate / (2 * 3.14159265358979323846);
+}
+
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("onair-sdrplay-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(dir);
+#ifdef _WIN32
+    const auto file = dir / "sdrplay_api.dll";
+    _putenv_s("DECT2_NATIVE_LIBDIR", dir.string().c_str());
+#else
+    const auto file = dir / "libsdrplay_api.so";
+    setenv("DECT2_NATIVE_LIBDIR", dir.string().c_str(), 1);
+#endif
+    fs::copy_file(argv[1], file);
+    native::DynLib fake;
+    double (*state)(const char*) = nullptr;
+    void (*set)(const char*, double) = nullptr;
+    if (!fake.open({file.string()}) || !fake.get(state, "fake_state") || !fake.get(set, "fake_set")) return 2;
+    set("sdrplay.model", 3);
+    std::vector<DeviceInfo> devices;
+    native::listSdrplay(devices);
+    CHECK(devices.size() == 3);
+    if (devices.size() != 3) return 1;
+    CHECK(!devices[0].hasBiasTee && devices[1].hasBiasTee && !devices[2].hasBiasTee);
+    CHECK(devices[2].maxFreqHz == 30e6 && devices[2].gainMaxDb == 76);
+    CHECK(devices[0].minRateHz == 62500 && devices[0].maxRateHz == 10000000);
+    IqRing ring(1 << 20);
+    TuneSettings t;
+    t.centerHz = 7.1e6; t.sampleRate = 2e6; t.bandwidthMhz = 0.2;
+    std::string err;
+    for (int port : {0, 1, 2}) {
+        auto source = native::makeSdrplay(devices[port]);
+        t.gainDb = 0; t.biasTee = true; // stale power-on setting must be harmless on tuner 1 / Hi-Z
+        ring.clear(); err.clear();
+        const bool ok = source->start(t, ring, err);
+        CHECK(ok);
+        if (!ok) { std::cerr << err << '\n'; continue; }
+        CHECK(state("sdrplay.tuner") == (port == 1 ? 2 : 1));
+        CHECK(state("sdrplay.mode") == 1);
+        CHECK(state("sdrplay.biasDuo") == (port == 1 ? 1 : 0));
+        CHECK(state("sdrplay.amPortDuo") == (port == 2 ? 1 : 0));
+        CHECK(samples(ring)); // B has only rxChannelB and emits only StreamBCbFn
+        {   // the API's overload report reaches the gain meter: samples delivered while it is on count, none after it is corrected
+            // (a 14-bit stream after the radio's filter shows no clipping of its own, so Auto Gain cannot see an overdriven converter otherwise)
+            const uint64_t during = source->adcOverloadSamples();
+            CHECK(during > 0);
+            set("sdrplay.overloadEnd", 1);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (state("sdrplay.overloadEnd") == 1 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const uint64_t after = source->adcOverloadSamples();
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            CHECK(source->adcOverloadSamples() == after);   // clean again: the count stands still
+            ring.clear();
+        }
+        const auto inits = state("sdrplay.inits");
+        for (double gain : {0.0, 20.0, 40.0, 60.0, 76.0, 103.0}) {
+            t.gainDb = gain;
+            CHECK(source->retune(t, err));
+            CHECK(state("sdrplay.lna") >= 0 && state("sdrplay.lna") < (port == 2 ? 5 : 7));
+            CHECK(state("sdrplay.grdb") >= 20 && state("sdrplay.grdb") <= 59);
+        }
+        t.centerHz = 14.2e6; t.radio = {{"ppm", "1.25"}, {"rfnotch", "1"}, {"dabnotch", "1"}};
+        CHECK(source->retune(t, err));
+        CHECK(state("sdrplay.rf") == t.centerHz && state("sdrplay.ppm") == 1.25);
+        CHECK(state(port == 2 ? "sdrplay.amNotchDuo" : "sdrplay.rfNotchDuo") == 1);
+        CHECK(state("sdrplay.dabNotchDuo") == 1 && state("sdrplay.inits") == inits);
+        for (double rate : {62500.0, 250000.0, 1000000.0, 2000000.0, 8000000.0, 10660000.0}) {
+            t.sampleRate = rate;
+            CHECK(source->retune(t, err));
+            CHECK(source->sampleRate() == std::min(rate, 10e6));
+            if (rate > 10e6) CHECK(err.find("only offers") != std::string::npos);
+            ring.clear();
+            CHECK(samples(ring));
+        }
+        source->stop(); source->stop();
+        CHECK(state("sdrplay.selected") == 0 && state("sdrplay.init") == 0);
+        CHECK(state("sdrplay.biasDuo") == 0);
+        t.radio.clear(); t.biasTee = false; t.sampleRate = 2e6; t.centerHz = 7.1e6;
+    }
+    // Retuning while unplugged must preserve automatic reconnection, without waiting for an Init that was not started.
+    auto source = native::makeSdrplay(devices[0]);
+    CHECK(source->start(t, ring, err));
+    set("sdrplay.absent", 1); set("sdrplay.remove", 1);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (state("sdrplay.selected") == 1 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(state("sdrplay.selected") == 0);
+    t.sampleRate = 250e3; t.centerHz = 14.2e6;
+    const auto before = std::chrono::steady_clock::now();
+    CHECK(source->retune(t, err));
+    CHECK(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(200));
+    ring.clear(); set("sdrplay.absent", 0);
+    CHECK(samples(ring));
+    CHECK(source->sampleRate() == 250e3 && state("sdrplay.rf") == 14.2e6);
+    source->stop();
+    // The radio's own AGC and the low-IF modes
+    {
+        t.sampleRate = 2e6; t.radio = {{"agc", "medium"}, {"agc_setpoint", "-50"}};
+        CHECK(source->start(t, ring, err));
+        CHECK(state("sdrplay.agc") == 2 && state("sdrplay.agcSet") == -50);
+        t.radio = {{"agc", "fast"}, {"agc_setpoint", "-30"}};
+        CHECK(source->retune(t, err));
+        CHECK(state("sdrplay.agc") == 1 && state("sdrplay.agcSet") == -30);
+        t.radio = {{"agc", "off"}};
+        CHECK(source->retune(t, err));
+        CHECK(state("sdrplay.agc") == 0);
+        source->stop();
+        t.radio = {{"lowif", "450"}}; t.sampleRate = 2e6;
+        CHECK(source->start(t, ring, err));
+        CHECK(state("sdrplay.if") == 450 && state("sdrplay.fs") == 2e6 && state("sdrplay.agc") == 0 && state("sdrplay.bw") == 600 && source->sampleRate() == 1e6);
+        source->stop();
+        t.radio = {{"lowif", "1620"}}; t.sampleRate = 6e6;
+        CHECK(source->start(t, ring, err));
+        CHECK(state("sdrplay.if") == 1620 && state("sdrplay.fs") == 6e6 && state("sdrplay.bw") == 1536 && source->sampleRate() == 2e6);
+        source->stop();
+        t.radio = {{"lowif", "2048"}}; t.sampleRate = 2e6; t.bandwidthMhz = 0.2;
+        CHECK(source->start(t, ring, err));
+        CHECK(state("sdrplay.if") == 2048 && state("sdrplay.fs") == 8e6 && state("sdrplay.decim") == 0 && state("sdrplay.bw") >= 5000 && source->sampleRate() == 2e6);
+        source->stop();
+        t.radio.clear(); t.bandwidthMhz = 0.2;
+    }
+    // The RSPdx's HDR mode (issue #790): the tuner on the nearest HDR frequency with the low IF 1620 kHz plan, the stream shifted back to the
+    // frequency asked for and decimated by the driver. The fake's constant samples sit at the tuner frequency: they arrive as a tone at (tuner - asked).
+    {
+        set("sdrplay.model", 4);
+        std::vector<DeviceInfo> dx;
+        native::listSdrplay(dx);
+        CHECK(dx.size() == 3);
+        if (dx.size() == 3) {
+            auto hdr = native::makeSdrplay(dx[0]);
+            TuneSettings h;
+            h.centerHz = 89.5e3; h.sampleRate = 256e3; h.bandwidthMhz = 0.01; h.gainDb = 90; h.radio = {{"hdr", "1"}};   // DCF77, 12 kHz below
+            double amp = 0;
+            const double level = std::abs(cf32(0.5f, -0.25f));
+            CHECK(hdr->start(h, ring, err));
+            CHECK(state("sdrplay.fs") == 6e6 && state("sdrplay.if") == 1620 && state("sdrplay.bw") == 1536 && state("sdrplay.decim") == 0);
+            CHECK(state("sdrplay.rf") == 135e3 && state("sdrplay.hdr") == 1 && hdr->sampleRate() == 500e3);
+            CHECK(std::fabs(toneHz(ring, 500e3, amp) - 45.5e3) < 100 && std::fabs(amp - level) < 0.02);
+            const double inits = state("sdrplay.inits");
+            h.centerHz = 100e3;   // the same tuner frequency: only the shift moves
+            CHECK(hdr->retune(h, err));
+            CHECK(state("sdrplay.rf") == 135e3 && state("sdrplay.inits") == inits && std::fabs(toneHz(ring, 500e3, amp) - 35e3) < 100);
+            h.centerHz = 1188e3;   // the next zone: the tuner moves, without a restart
+            CHECK(hdr->retune(h, err));
+            CHECK(state("sdrplay.rf") == 1125e3 && state("sdrplay.inits") == inits && std::fabs(toneHz(ring, 500e3, amp) + 63e3) < 100 && std::fabs(amp - level) < 0.02);
+            h.gainDb = 0;   // the HDR mode's LNA table has 22 states (the normal one below 12 MHz has 19)
+            CHECK(hdr->retune(h, err) && state("sdrplay.lna") == 21);
+            h.radio["lnastate"] = "21";
+            h.centerHz = 3e6;   // above 2 MHz: HDR off and the tuner on the frequency asked for; the plan stays, no restart
+            CHECK(hdr->retune(h, err));
+            CHECK(state("sdrplay.hdr") == 0 && state("sdrplay.rf") == 3e6 && state("sdrplay.lna") == 18 && state("sdrplay.inits") == inits);
+            CHECK(std::fabs(toneHz(ring, 500e3, amp)) < 100);
+            hdr->stop();
+            h.radio = {{"hdr", "1"}}; h.centerHz = 10e6; h.sampleRate = 2e6; h.gainDb = 90;   // opened above 2 MHz: zero IF
+            CHECK(hdr->start(h, ring, err));
+            CHECK(state("sdrplay.if") == 0 && state("sdrplay.hdr") == 0 && hdr->sampleRate() == 2e6);
+            const double before = state("sdrplay.inits");
+            h.centerHz = 1e6;   // below 2 MHz: a restart onto the HDR plan (875 and 1125 kHz are as near: the lower one)
+            err.clear();
+            CHECK(hdr->retune(h, err));
+            CHECK(state("sdrplay.inits") == before + 1 && state("sdrplay.fs") == 6e6 && state("sdrplay.rf") == 875e3 && state("sdrplay.hdr") == 1);
+            CHECK(hdr->sampleRate() == 1e6 && err.find("only offers") != std::string::npos);   // 1 MS/s at most in HDR mode
+            hdr->stop();
+        }
+        set("sdrplay.model", 3);
+    }
+    // A failed asynchronous Init must reach start(), and release the selection.
+    set("sdrplay.initFail", 1);
+    for (int detail : {0, 1, 2}) {   // empty details, a vendor message, and a null error-info pointer
+        set("sdrplay.errorDetail", detail);
+        CHECK(!source->start(t, ring, err));
+        CHECK(err.find("did not start") != std::string::npos && state("sdrplay.selected") == 0);
+        CHECK((err.find("vendor detail: sample rate rejected") != std::string::npos) == (detail == 1));
+    }
+    set("sdrplay.initFail", 0);
+    CHECK(source->start(t, ring, err));
+    set("sdrplay.initFail", 1);
+    set("sdrplay.errorDetail", 1);
+    t.sampleRate = 4e6;
+    CHECK(!source->retune(t, err));
+    CHECK(err.find("did not start") != std::string::npos && state("sdrplay.selected") == 0);
+    CHECK(err.find("vendor detail: sample rate rejected") != std::string::npos);
+    set("sdrplay.initFail", 0);
+    set("sdrplay.errorDetail", 0);
+    // An Init that returns success after the five-second deadline must still fail and release its stream/selection.
+    for (bool restart : {false, true}) {
+        if (restart) CHECK(source->start(t, ring, err));
+        set("sdrplay.initDelayMs", 6000);
+        const auto began = std::chrono::steady_clock::now();
+        if (restart) { t.sampleRate = 2e6; CHECK(!source->retune(t, err)); }
+        else CHECK(!source->start(t, ring, err));
+        CHECK(std::chrono::steady_clock::now() - began >= std::chrono::seconds(5));
+        CHECK(err.find("timed out waiting") != std::string::npos);
+        CHECK(state("sdrplay.selected") == 0 && state("sdrplay.init") == 0);
+        set("sdrplay.initDelayMs", 0);
+    }
+    CHECK(source->start(t, ring, err));
+    ring.clear(); CHECK(samples(ring));
+    source->stop();
+    // Do not silently configure A if the API has no settings for selected tuner B.
+    set("sdrplay.missingB", 1);
+    source = native::makeSdrplay(devices[1]);
+    CHECK(!source->start(t, ring, err));
+    CHECK(err.find("no settings for tuner 2") != std::string::npos && state("sdrplay.selected") == 0);
+    set("sdrplay.missingB", 0);
+    set("sdrplay.slaveOnly", 1);
+    devices.clear(); native::listSdrplay(devices);
+    CHECK(devices.empty());
+    std::cout << "sdrplay: " << failures << " failure(s)\n";
+    // DLL is held by the driver until process exit on Windows; do not unload it under its static API object.
+#ifndef _WIN32
+    fs::remove(file); fs::remove(dir);
+#endif
+    return failures ? 1 : 0;
+}

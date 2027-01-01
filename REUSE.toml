@@ -1,0 +1,468 @@
+version = 1
+SPDX-PackageName = "OnAir"
+SPDX-PackageSupplier = "Kristijonas Adomaitis"
+SPDX-PackageDownloadLocation = "https://github.com/adswill/OnAir-SDR"
+
+# Licence and copyright for every file in this repository, kept in one place so that no source file has to be edited
+# (see docs/PROVENANCE.md). Rules:
+#  - Later [[annotations]] win over earlier ones (REUSE spec 3.x).
+#  - precedence = "closest": a licence or copyright notice inside a file wins over the entry here, so files with their own
+#    SPDX tags (for example android/gradlew) and the headers added later by tools/release/add_spdx.py stay as written.
+#  - Third-party text is taken from the file headers and the licence files in each directory (third_party/*, THIRD_PARTY.md).
+#    Where a licence could not be established it says LicenseRef-Unknown and the file is listed in docs/PROVENANCE.md.
+#  - tools/release/check_spdx.py checks that every tracked file is covered (no network).
+
+# ---------------------------------------------------------------- OnAir's own work (default)
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The GPL text itself is FSF's, copied verbatim.
+[[annotations]]
+path = "LICENSE"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>"
+SPDX-License-Identifier = "LicenseRef-FSF-GPL-verbatim"
+
+# ---------------------------------------------------------------- Unicode character mappings
+[[annotations]]
+path = ["rust/onair_dvbsi/src/iso8859.rs", "LICENSES/Unicode-3.0.txt"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 2015 Unicode, Inc."
+SPDX-License-Identifier = "Unicode-3.0"
+
+# ---------------------------------------------------------------- name and logo: all rights reserved
+# (NOTICE.md and TRADEMARKS.md are covered by the default entry above; TRADEMARKS.md describes the policy for these files.)
+[[annotations]]
+path = [
+  "assets/branding/**",
+  "packaging/icons/**",
+  "packaging/windows/OnAir.ico",
+  "packaging/windows/header.bmp",
+  "packaging/windows/welcome.bmp",
+  "android/app/src/main/res/drawable/ic_launcher*.xml",
+  "android/app/src/main/res/drawable/ic_notification.xml",
+  "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+  "web/**/apple-touch-icon.png",
+  "web/**/favicon.png",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 2026 Kristijonas Adomaitis. All rights reserved."
+SPDX-License-Identifier = "LicenseRef-OnAir-Logo"
+
+# The branding notes are text written by the owner, under the project licence.
+[[annotations]]
+path = "assets/branding/README.md"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# ---------------------------------------------------------------- plug-in SDK (public domain by design, docs/plugins.md)
+[[annotations]]
+path = [
+  "sdk/include/**",
+  "sdk/examples/**",
+  "sdk/rust/**",
+  "sdk/cmake/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "sdk/template/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors"
+SPDX-License-Identifier = "MIT"
+
+# ---------------------------------------------------------------- data files
+# data/frequencies, data/bandplans/*.json|csv, data/modes: compiled from public regulations and standards, text written for
+# OnAir (docs/frequency-db.md, docs/band-plans.md): the project licence applies (default entry).
+[[annotations]]
+path = "data/airports/airports.tsv"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "OurAirports contributors (David Megginson), https://ourairports.com/data/",
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors (selection and conversion by tools/gen_airports.py)",
+]
+SPDX-License-Identifier = "LicenseRef-OurAirports-PD"
+
+# ---------------------------------------------------------------- fonts
+[[annotations]]
+path = ["third_party/fonts/noto-cjk/*.otf", "third_party/fonts/noto-cjk/LICENSE"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright 2014-2021 Adobe (http://www.adobe.com/)"
+SPDX-License-Identifier = "OFL-1.1"
+
+
+[[annotations]]
+path = [
+  "third_party/fonts/*.ttf",
+  "android/app/src/main/res/font/inter_*.ttf",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = [
+  "third_party/fonts/JetBrainsMono-*.ttf",
+  "android/app/src/main/res/font/jetbrains_mono_*.ttf",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)"
+SPDX-License-Identifier = "OFL-1.1"
+
+# Deflate-compressed subsets of the four fonts above (tools/gen_typo_fonts.py).
+[[annotations]]
+path = "app/ui/typo_fonts.inc"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)",
+  "Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)",
+]
+SPDX-License-Identifier = "OFL-1.1"
+
+# ---------------------------------------------------------------- third_party/ (vendored, own licences)
+[[annotations]]
+path = "third_party/imgui/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2014-2025 Omar Cornut and Dear ImGui contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/imgui/imstb_*.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2017 Sean Barrett and contributors (stb)"
+SPDX-License-Identifier = "MIT OR Unlicense"
+
+[[annotations]]
+path = "third_party/imgui/backends/imgui_impl_opengl3_loader.h"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "imgl3w authors (https://github.com/dearimgui/gl3w_stripped)",
+  "Copyright 2013-2020 The Khronos Group Inc.",
+]
+SPDX-License-Identifier = "Unlicense AND MIT"
+
+[[annotations]]
+path = "third_party/miniaudio/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright 2026 David Reid"
+SPDX-License-Identifier = "MIT-0"   # the file offers "public domain or MIT-0"; MIT-0 is the one with a standard text
+
+[[annotations]]
+path = "third_party/sqlite/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "The SQLite authors (D. Richard Hipp and contributors); the author disclaims copyright"
+SPDX-License-Identifier = "blessing"
+
+[[annotations]]
+path = "third_party/lua/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 1994-2026 Lua.org, PUC-Rio"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/whisper/**"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (c) 2023-2026 The ggml authors",
+  "Copyright 2024 Mozilla Foundation (ggml-cpu/llamafile/sgemm.cpp)",
+  "Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng (YaRN)",
+]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "third_party/rnnoise/**"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (c) 2017 Mozilla",
+  "Copyright (c) 2007-2017 Jean-Marc Valin",
+  "Copyright (c) 2005-2017 Xiph.Org Foundation",
+  "Copyright (c) 2003-2004 Mark Borgerding",
+]
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "third_party/openjpeg/**"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (c) 2002-2014 Universite catholique de Louvain (UCL), Belgium",
+  "Copyright (c) 2002-2014 Professor Benoit Macq",
+  "Copyright (c) 2003-2014 Antonin Descampe",
+  "Copyright (c) 2003-2009 Francois-Olivier Devaux",
+  "Copyright (c) 2005 Herve Drolon, FreeImage Team",
+  "Copyright (c) 2002-2003 Yannick Verschueren",
+  "Copyright (c) 2001-2003 David Janssens",
+  "Copyright (c) 2011-2012 Centre National d'Etudes Spatiales (CNES), France",
+  "Copyright (c) 2012 CS Systemes d'Information, France",
+  "Copyright (c) 2017 IntoPix SA",
+]
+SPDX-License-Identifier = "BSD-2-Clause"
+
+# codec2: the directory COPYING is LGPL-2.1; the files say "version 2.1, as published by the FSF" (no "or later").
+[[annotations]]
+path = "third_party/codec2/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) David Rowe and codec2 contributors"
+SPDX-License-Identifier = "LGPL-2.1-only"
+
+[[annotations]]
+path = [
+  "third_party/codec2/src/_kiss_fft_guts.h",
+  "third_party/codec2/src/kiss_fft.c",
+  "third_party/codec2/src/kiss_fftr.c",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2003-2010 Mark Borgerding"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = [
+  "third_party/codec2/src/lpcnet_freq.c",
+  "third_party/codec2/src/lpcnet_freq.h",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2017-2018 Mozilla"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "third_party/codec2/src/optparse.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "optparse authors (public domain dedication in the file)"
+SPDX-License-Identifier = "Unlicense"
+
+# codec2's varicode.c names "GNU General Public License version 2.1", which does not exist; the directory COPYING is LGPL-2.1.
+# Not guessed: the owner decides (docs/PROVENANCE.md, "Open points").
+[[annotations]]
+path = "third_party/codec2/src/varicode.c"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) David Rowe"
+SPDX-License-Identifier = "LicenseRef-Unknown"
+
+[[annotations]]
+path = "third_party/sddc_fx3/SDDC_FX3.img"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (c) 2017-2020 Oscar Steila ik1xpv (ExtIO_sddc, SDDC_Driver)",
+  "Cypress/Infineon EZ-USB FX3 SDK object code (terms not in the repository)",
+]
+SPDX-License-Identifier = "LicenseRef-Unknown"
+
+[[annotations]]
+path = [
+  "third_party/sddc_fx3/LICENSE-SDDC_Driver.txt",
+  "third_party/sddc_fx3/README-OnAir.md",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2017-2020 Oscar Steila ik1xpv"
+SPDX-License-Identifier = "MIT"
+
+# OnAir's own notes inside the vendored directories.
+[[annotations]]
+path = [
+  "third_party/*/README-OnAir.md",
+  "third_party/sqlite/README.md",
+  "third_party/fonts/README.md",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# ---------------------------------------------------------------- other people's code or tables inside OnAir's own directories
+# One entry per project in THIRD_PARTY.md "ported / adapted / translated" rows. The original holder line is kept next to ours.
+
+# DecSAT by Arclamp (CasualArclamp), GPL-3.0-or-later: the DVB-S parity work (0.2.8), CCSDS, DVB-CID/RCS/DSM-CC/SI tables, the TV sat beacon
+# decoder. The directories also hold OnAir-written files; the Arclamp line is added to the whole set until the owner narrows it.
+[[annotations]]
+path = [
+  "core/src/dvbs/**",
+  "core/include/dect2/dvbs/**",
+  "core/src/ccsds/**",
+  "core/include/dect2/ccsds/**",
+  "core/src/satbeacon/**",
+  "core/include/dect2/satbeacon/**",
+  "core/src/tv/dsmcc.cpp",
+  "core/src/tv/rcs.cpp",
+  "core/src/tv/si_tables.cpp",
+  "core/src/tv/ts_data.cpp",
+  "core/include/dect2/tv/dsmcc.h",
+  "core/include/dect2/tv/rcs.h",
+  "core/include/dect2/tv/si_tables.h",
+  "core/include/dect2/tv/ts_data.h",
+  "app/dvbs/dvbs_ui.cpp",
+  "app/satbeacon/**",
+  "tests/dvbs/**",
+  "tests/ccsds/**",
+  "tests/satbeacon/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "Copyright (C) Arclamp (DecSAT, https://github.com/CasualArclamp/DecSAT)",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# nrsc5 (Theori and contributors; THIRD_PARTY.md says GPL-3.0-or-later, the file headers say GPL-3.0: owner to confirm)
+[[annotations]]
+path = [
+  "core/src/hdr/hdr_fec.cpp",
+  "core/src/hdr/hdr_l2*",
+  "core/src/hdr/hdr_phy.cpp",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "nrsc5 authors (Theori, Clayton Smith and contributors, https://github.com/theori-io/nrsc5)",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# e-Czas by sp5wwp (GPL-3.0, no "or later" stated)
+[[annotations]]
+path = [
+  "core/src/eczas/eczas_rx.cpp",
+  "core/include/dect2/eczas/eczas_rx.h",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "sp5wwp (e-Czas, https://github.com/sp5wwp/e-Czas)",
+]
+SPDX-License-Identifier = "GPL-3.0-only"
+
+# librtlsdr (RTL-SDR Blog fork 1.4.0, osmocom rtl-sdr), translated to Rust
+[[annotations]]
+path = [
+  "rust/onair_usb/src/rtl.rs",
+  "rust/onair_usb/src/r82xx.rs",
+  "rust/onair_usb/src/e4k.rs",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "Copyright (C) 2012-2014 Steve Markgraf",
+  "Copyright (C) 2012 Dimitri Stolnikov",
+  "Copyright (C) 2013 Mauro Carvalho Chehab (r82xx)",
+  "Copyright (C) 2011-2012 Harald Welte, 2012 Sylvain Munaut, 2012 Hoernchen (e4k)",
+]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# glibc iso_6937 table (LGPL-2.1-or-later)
+[[annotations]]
+path = [
+  "core/src/common/text_charset.cpp",
+  "rust/onair_dvbsi/src/tables.rs",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "GNU C Library authors (iso_6937 table)",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later AND LGPL-2.1-or-later"
+
+# gr-dvbt2 tables (GPL-3.0)
+[[annotations]]
+path = "core/src/t2/t2_tables.cpp"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "gr-dvbt2 authors",
+]
+SPDX-License-Identifier = "GPL-3.0-only"
+
+# WSJT-X tables and algorithms (GPL-3.0), fldigi tables (GPL; THIRD_PARTY.md: keyboard modes GPL-3.0, MT63 GPL-3.0-or-later)
+[[annotations]]
+path = [
+  "core/src/hfdig/hfdig_jt4.cpp",
+  "core/src/hfdig/hfdig_q65_tables.cpp",
+  "core/src/hfdig/hfdig_wsjt_tables.cpp",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "Joe Taylor K1JT and the WSJT Development Group (WSJT-X)",
+]
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = [
+  "core/src/hfdig/hfdig_kbd_tables.cpp",
+  "core/src/hfdig/hfdig_kbd_tables.h",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "W1HKJ, Dave Freese and fldigi contributors",
+]
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "core/src/mt63/mt63_proto.cpp"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "Pawel Jalocha SP9VRC (MT63 modem), W1HKJ, Dave Freese and fldigi contributors",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# DTMB tables from dtmb-sdr (MIT)
+[[annotations]]
+path = [
+  "core/src/dtmb/dtmb_defs.cpp",
+  "core/src/dtmb/dtmb_ldpc_tables.cpp",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "ningzichun and dtmb-sdr contributors (https://github.com/ningzichun/dtmb-sdr)",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+
+# AAC window and scale-factor values copied from FFmpeg libavcodec/aactab.c by a script (LGPL-2.1-or-later)
+[[annotations]]
+path = "core/src/drm/drm_aactab.cpp"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
+  "FFmpeg developers (libavcodec/aactab.c)",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later AND LGPL-2.1-or-later"
+
+# ---------------------------------------------------------------- recordings of unknown origin
+[[annotations]]
+path = "voice_listen/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright holder of the spoken test phrase: not recorded in the repository"
+SPDX-License-Identifier = "LicenseRef-Unknown"
+
+
+# Gradle wrapper (Apache-2.0, the gradlew script carries its own SPDX tag)
+[[annotations]]
+path = [
+  "android/gradlew",
+  "android/gradle/wrapper/gradle-wrapper.jar",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) the original Gradle authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The stb single-file headers (public domain / MIT).
+[[annotations]]
+path = [
+  "third_party/stb/stb_image.h",
+  "third_party/stb/stb_image_write.h",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2017 Sean Barrett"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = [
+  "third_party/libacars/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2018-2023 Tomasz Lemiech (libacars); asn1c runtime Copyright (c) 2003-2017 Lev Walkin; see the header of each file"
+SPDX-License-Identifier = "MIT AND BSD-2-Clause"

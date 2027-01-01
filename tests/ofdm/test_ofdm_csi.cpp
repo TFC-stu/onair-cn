@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// DVB-T: channel-state-weighted soft decisions and narrowband-interferer erasure, measured end to end (generator -> channel -> receiver).
+// For each channel (AWGN, static multipath, Doppler echo, CW interferers) and each receiver variant (flat noise weights, channel-state
+// weights, channel-state weights + carrier erasure) the lowest SNR with at most 5 % damaged packets is found; the gains go to the log
+// (and docs/OFDM_CSI.md). Checks: the erasure never costs more than 0.3 dB on a clean/multipath/Doppler channel, and gains >= 1 dB with CW tones.
+#include "dect2/dvbt/dvbt_gen.h"
+#include "dect2/common/stable_random.h"
+#include "dect2/dvbt/dvbt_rx.h"
+#include "../common/jobs.h"
+#include "../common/threshold.h"
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <cstdlib>
+#ifdef _WIN32
+static int setenv(const char* k, const char* v, int) { return _putenv_s(k, v); }
+static int unsetenv(const char* k) { return _putenv_s(k, ""); }
+#endif
+#include <cstring>
+#include <random>
+#include <vector>
+using namespace dect2;
+
+struct Chan { const char* name; double echoDb; int echoDelay; double dopplerHz; int cwCount; double cwDbc; };
+struct Out { bool locked = false; size_t good = 0, bad = 0; };
+
+// What the receiver hears of one channel, without the noise's level: the signal (with its echo), the noise at level 1 and the CW tones. Made once
+// per channel: the runs of a channel (every SNR, every receiver variant) differ only in how much of the noise is added.
+struct Signal {
+    std::vector<cf32> lead, clean, noise, cw;   // lead: noise alone before the signal; cw: one period of the tones
+    Signal(const dvbt::Params& p, int frames, const Chan& ch) {
+        const double fn = nativeRateHz(8);
+        uint32_t counter = 0;
+        dvbt::Generator gen(p, [&](uint8_t* pkt) {
+            pkt[0] = 0x47; pkt[1] = 0x01; pkt[2] = 0x00; pkt[3] = 0x10;
+            memcpy(pkt + 4, &counter, 4);
+            for (int i = 8; i < 188; i++) pkt[i] = (uint8_t)(counter * 31 + i * 7);
+            counter++;
+        });
+        std::vector<cf32> sym, tx;
+        for (int s = 0; s < frames * 68; s++) { gen.nextSymbol(sym); tx.insert(tx.end(), sym.begin(), sym.end()); }
+        // signal power per sample (for the CW level in dBc)
+        double pw = 0; for (auto& v : tx) pw += std::norm(v); pw /= (double)tx.size();
+        const int N = p.mode == dvbt::k8K ? 8192 : 2048;
+        const double cwAmp = std::sqrt(pw / 1705.0) * std::pow(10.0, ch.cwDbc / 20.0);   // cwDbc: dB above the power of one data carrier
+        // the CW tones sit on carrier bins (40 + 55 t cycles per N samples), so their sum repeats every N samples: one period, computed once
+        if (ch.cwCount) {
+            cw.assign((size_t)N, cf32(0, 0));
+            for (int k = 0; k < N; k++) {
+                cf32 v(0, 0);
+                for (int t = 0; t < ch.cwCount; t++) {
+                    const double ph = 2 * M_PI * ((double)(40 + 55 * t) / (double)N) * (double)k;
+                    v += cf32((float)(cwAmp * std::cos(ph)), (float)(cwAmp * std::sin(ph)));
+                }
+                cw[(size_t)k] = v;
+            }
+        }
+        std::mt19937 rng(11);
+        dect2::normal_distribution<float> nd(0, 1);
+        lead.resize(40000); for (auto& v : lead) v = cf32{nd(rng), nd(rng)};
+        noise.resize(tx.size()); for (auto& v : noise) v = cf32{nd(rng), nd(rng)};
+        clean = tx;
+        if (ch.echoDb > 0) {
+            std::vector<cf32> delayed((size_t)std::max(1, ch.echoDelay), cf32(0, 0));
+            const float eg = (float)std::pow(10.0, -ch.echoDb / 20.0);
+            for (size_t n = 0; n < tx.size(); n++) {
+                const cf32 e = delayed[n % delayed.size()]; delayed[n % delayed.size()] = tx[n];
+                const double ph = 2 * M_PI * ch.dopplerHz * (double)n / fn;
+                clean[n] += e * eg * cf32((float)std::cos(ph), (float)std::sin(ph));
+            }
+        }
+    }
+    void at(double snrDb, std::vector<cf32>& out) const {
+        const float sigma = (float)(std::pow(10.0, -snrDb / 20.0) / std::sqrt(2.0));
+        out.resize(lead.size() + clean.size());
+        for (size_t i = 0; i < lead.size(); i++) out[i] = lead[i] * sigma;
+        cf32* o = out.data() + lead.size();
+        for (size_t n = 0; n < clean.size(); n++) o[n] = clean[n] + noise[n] * sigma;
+        // tones exactly on carriers (the worst case for one carrier), spread over the channel
+        if (!cw.empty()) for (size_t n = 0, k = 0; n < clean.size(); n++) { o[n] += cw[k]; if (++k == cw.size()) k = 0; }
+    }
+};
+
+static Out run(const Signal& sig, double snrDb) {
+    DvbtReceiver rx;
+    rx.configure(nativeRateHz(8), 8);
+    Out r;
+    rx.setPacketCallback([&](const uint8_t* pk, size_t n, double) {
+        for (size_t i = 0; i < n; i++) {
+            const uint8_t* q = pk + i * 188;
+            if (q[1] & 0x80) { if (r.good) r.bad++; continue; }
+            uint32_t c; memcpy(&c, q + 4, 4);
+            bool ok = q[0] == 0x47 && q[1] == 0x01 && q[2] == 0x00;
+            for (int j = 8; j < 188 && ok; j++) ok = q[j] == (uint8_t)(c * 31 + j * 7);
+            if (ok) r.good++; else if (r.good) r.bad++;
+        }
+    });
+    thread_local std::vector<cf32> out;
+    sig.at(snrDb, out);
+    for (size_t i = 0; i < out.size(); i += 1 << 14) rx.feed(out.data() + i, std::min<size_t>(1 << 14, out.size() - i));
+    rx.flush();
+    RxTelemetry t; rx.telemetry(t, 0);
+    r.locked = t.state >= 1 && t.dvbt.tpsOk;
+    return r;
+}
+
+static bool passes(const Out& o) { return o.locked && o.good > 80 && o.bad * 20 <= o.good + o.bad; }
+
+// lowest SNR (0.5 dB steps, descending from `start`) at which the packets still come out; 99 if none
+static double threshold(const Signal& sig, double start) {
+    return testutil::lowestPass(start, 0.5, [&](double snr) { return passes(run(sig, snr)); });
+}
+
+int main() {
+    dvbt::Params p; p.mode = dvbt::k2K; p.guard = dvbt::kGi4; p.mod = dvbt::k16Qam; p.crHp = dvbt::kR23; p.crLp = dvbt::kR23;
+    const int frames = 14;
+    const Chan chans[] = {
+        {"AWGN", 0, 0, 0, 0, 0},
+        {"static echo -2 dB @ 40 samples (deep notches)", 2, 40, 0, 0, 0},
+        {"Doppler echo -3 dB @ 30 samples, 120 Hz", 3, 30, 120, 0, 0},
+        {"24 CW tones, each 6 dB above a carrier", 0, 0, 0, 24, 6},
+        {"24 CW tones, each 3 dB above a carrier", 0, 0, 0, 24, 3},
+        {"echo -3 dB @ 30 + 24 CW tones at +3 dB", 3, 30, 60, 24, 3},
+    };
+    struct V { const char* name; const char* flat; const char* noerase; } vars[] = {
+        {"flat n0", "1", "1"}, {"channel-state", nullptr, "1"}, {"channel-state + erase", nullptr, nullptr}};
+    int fails = 0;
+    printf("%-48s %12s %15s %22s   gain csi  gain erase\n", "channel (2K 16-QAM 2/3 GI 1/4, threshold = SNR dB for <=5%% damaged packets)", vars[0].name, vars[1].name, vars[2].name);
+    constexpr int kChans = sizeof chans / sizeof chans[0];
+    std::unique_ptr<Signal> sigs[kChans];
+    double ths[kChans][3];
+    for (int v = 0; v < 3; v++) {   // the variant is chosen by the environment, so the channels run side by side and the variants one after the other
+        if (vars[v].flat) setenv("DECT2_OFDM_FLAT_N0", vars[v].flat, 1); else unsetenv("DECT2_OFDM_FLAT_N0");
+        if (vars[v].noerase) setenv("DECT2_OFDM_NO_ERASE", vars[v].noerase, 1); else unsetenv("DECT2_OFDM_NO_ERASE");
+        testjobs::Jobs jobs;
+        for (int c = 0; c < kChans; c++) jobs.add([&, c, v] {
+            if (!sigs[c]) sigs[c] = std::make_unique<Signal>(p, frames, chans[c]);
+            ths[c][v] = threshold(*sigs[c], chans[c].cwCount ? 30 : 26);
+        });
+        jobs.run();
+    }
+    for (const Chan& ch : chans) {
+        const double* th = ths[&ch - chans];
+        printf("%-48s %12.1f %15.1f %22.1f   %+.1f dB   %+.1f dB\n", ch.name, th[0], th[1], th[2], th[0] - th[1], th[1] - th[2]);
+        fflush(stdout);
+        if (th[1] > 98 && th[0] > 98) { /* the channel is too hard for either variant: no claim */ }
+        if (!ch.cwCount) { if (th[2] > th[1] + 0.3) { printf("FAIL: erasure costs %.1f dB on %s\n", th[2] - th[1], ch.name); fails++; } }
+        else if (th[1] - th[2] < 1.0 && th[1] < 98) { printf("FAIL: erasure gains only %.1f dB on %s\n", th[1] - th[2], ch.name); fails++; }
+        if (th[1] < 98 && th[1] > th[0] + 0.3) { printf("FAIL: channel-state weighting costs %.1f dB on %s\n", th[1] - th[0], ch.name); fails++; }
+    }
+    printf(fails ? "FAILED\n" : "OK\n");
+    return fails ? 1 : 0;
+}

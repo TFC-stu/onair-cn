@@ -1,0 +1,187 @@
+# The other platforms and code paths: Linux arm64, scalar (no SIMD), macOS Intel, portable DSP and the GUI builds.
+# The full test run (every test incl. the slow tier) is ci.yml's nightly schedule, in shards of about 10 minutes (docs/CI-FAST.md (4.7));
+# this file used to run the slow tier and the long forms once per platform in one job each, which hit GitHub's 6-hour job limit every night
+# from 2026-11-14 on and held 13 runners meanwhile.
+#   nightly          the GUI builds (minutes); the ccache warm-up is ccache-warm.yml
+#   weekly (Sunday)  the fast tier on every platform variant, and the long form of the shortened tests on Linux x86_64
+#   by hand          everything of the weekly run: Actions tab > Full CI > Run workflow
+name: Full CI
+
+on:
+  workflow_dispatch:
+  # no schedule: ci.yml's nightly run is the full run (docs/CI-FAST.md (4.7)); this one built everything again without the shared cache
+
+# a newer run on the same ref cancels the older one (not the nightly schedule)
+concurrency:
+  group: full-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+# ccache as in ci.yml (see the comment there for the cache keys); one cache per job/matrix entry.
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 1G
+  CCACHE_COMPILERCHECK: content
+  CCACHE_COMPRESS: "true"
+  CCACHE_COMPRESSLEVEL: "6"
+
+jobs:
+  build-test:
+    name: ${{ matrix.name }}
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '37 3 * * 0'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86_64", os: ubuntu-24.04, extra: "" }
+          - { name: "Linux arm64", os: ubuntu-24.04-arm, extra: "" }
+          - { name: "Linux x86_64 (scalar code paths)", os: ubuntu-24.04, extra: "-DDECT2_NO_SIMD=ON" }
+          - { name: "macOS arm64", os: macos-15, extra: "" }
+          - { name: "macOS Intel (x86_64)", os: macos-15-intel, extra: "" }
+          - { name: "macOS arm64 (portable DSP, no SIMD)", os: macos-15, extra: "-DDECT2_PORTABLE=ON -DDECT2_NO_SIMD=ON" }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config ccache libhackrf-dev libsoapysdr-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake pkg-config nasm ccache hackrf soapysdr libusb ffmpeg glfw
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-full-${{ strategy.job-index }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-full-${{ strategy.job-index }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
+            ccache-full-${{ strategy.job-index }}-
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=OFF -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${{ matrix.extra }}
+      - name: Build
+        run: cmake --build build -j 4
+      - name: ccache statistics
+        if: always()
+        run: ccache -s
+      - name: Save ccache
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))   # branches only restore (docs/CI-FAST.md "Cache budget")
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-full-${{ strategy.job-index }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+      # the fast tier (the slow tier runs on Linux x86_64 in ci.yml's nightly), longest first (ctest cost data from tools/ci_times.tsv)
+      - name: Test (fast tier)
+        run: |
+          python3 tools/ci_select.py --build-dir build --scope wide --times tools/ci_times.tsv --plat ${{ runner.os == 'macOS' && 'macos' || 'linux' }} --out sel
+          ctest --test-dir build -j 4 -R "$(cat sel/fast.regex)" --output-on-failure --timeout 900
+          ctest --test-dir build -j 2 -R "$(cat sel/timing.regex)" --repeat until-pass:2 --output-on-failure --timeout 900
+      - name: Test the long form of the shortened tests (Linux x86_64)
+        if: (success() || failure()) && matrix.name == 'Linux x86_64'
+        env: { ONAIR_TEST_LONG: "1" }
+        run: |
+          python3 tools/ci_select.py --build-dir build --scope long --times tools/ci_times.tsv --out sel-long
+          ctest --test-dir build -j 4 -R "$(cat sel-long/fast.regex)|$(cat sel-long/timing.regex)" --output-on-failure --timeout 3000
+
+  windows:
+    name: Windows x64 (MinGW-w64)
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '37 3 * * 0'
+    runs-on: windows-2022
+    timeout-minutes: 180
+    defaults: { run: { shell: 'msys2 {0}' } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64   # the MINGW64 environment has no hackrf and soapysdr packages
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ccache mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-hackrf mingw-w64-ucrt-x86_64-soapysdr mingw-w64-ucrt-x86_64-libiconv
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-full-windows-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-full-windows-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
+            ccache-full-windows-
+      - name: Configure and build (app, tools, tests)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build -j 4
+      - name: ccache statistics
+        if: always()
+        run: ccache -s
+      - name: Save ccache
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))   # branches only restore (docs/CI-FAST.md "Cache budget")
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-full-windows-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+      - name: Test (fast tier)
+        run: |
+          mkdir -p /d/tmp /c/tmp
+          python tools/ci_select.py --build-dir build --scope wide --times tools/ci_times.tsv --plat windows --out sel
+          ctest --test-dir build -j 4 -R "$(cat sel/fast.regex)" --output-on-failure --timeout 900
+          ctest --test-dir build -j 2 -R "$(cat sel/timing.regex)" --repeat until-pass:2 --output-on-failure --timeout 900
+
+  app:
+    name: GUI (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86_64, OpenGL", os: ubuntu-24.04, extra: "" }
+          - { name: "Linux arm64, OpenGL", os: ubuntu-24.04-arm, extra: "" }
+          - { name: "macOS arm64, Metal", os: macos-15, extra: "" }
+          - { name: "macOS arm64, OpenGL", os: macos-15, extra: "-DDECT2_UI_BACKEND=OpenGL3" }
+          - { name: "macOS Intel, Metal", os: macos-15-intel, extra: "" }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config ccache libhackrf-dev libsoapysdr-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libglfw3-dev
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        # the disk image step bundles the radio libraries and Hamlib and builds FFmpeg with nasm, as release.yml does
+        run: brew install cmake pkg-config ccache nasm hackrf soapysdr soapyremote libusb ffmpeg glfw librtlsdr airspy airspyhf libbladerf limesuite uhd hamlib openssl@3
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-app-${{ strategy.job-index }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-app-${{ strategy.job-index }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
+            ccache-app-${{ strategy.job-index }}-
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${{ matrix.extra }}
+      - name: Build the app
+        run: cmake --build build -j 4 --target dect2
+      - name: ccache statistics
+        if: always()
+        run: ccache -s
+      - name: Save ccache
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))   # branches only restore (docs/CI-FAST.md "Cache budget")
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-app-${{ strategy.job-index }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+      - name: Test macOS packaging checks
+        if: runner.os == 'macOS'
+        run: python3 -m unittest discover -s tools/package -p 'test_*.py' -v
+      - name: Cache the LGPL shared FFmpeg (the disk image uses it, not Homebrew's GPL build)
+        if: runner.os == 'macOS' && matrix.extra == ''
+        uses: actions/cache@v6
+        with: { path: ~/ffmpeg, key: "ffmpeg-8.0-shared-macos-${{ runner.arch }}-${{ hashFiles('tools/package/build_ffmpeg.sh') }}" }
+      - name: Build and validate the macOS disk image
+        if: runner.os == 'macOS' && matrix.extra == ''
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
+          FFMPEG_PREFIX: /Users/runner/ffmpeg
+        run: tools/package/make_dmg.sh
